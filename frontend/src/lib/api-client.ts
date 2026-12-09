@@ -15,6 +15,8 @@ export const HTTP_STATUS = {
   FORBIDDEN: 403,
   /** Ressource déjà existante (ex. e-mail déjà utilisé) */
   CONFLICT: 409,
+  /** Trop de tentatives de connexion (rate limiting) */
+  TOO_MANY_REQUESTS: 429,
 } as const;
 
 /** Au-delà, la requête est abandonnée et l'utilisateur voit un message d'erreur (réglable par requête). */

@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SECRETS_PAR_DEFAUT = {"changeme", "changeme_super_secret_key_here"}
@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     reset_token_expire_minutes: int = 60
     # Durée de validité du lien envoyé à un formateur créé par l'administrateur (3 jours)
     invitation_token_expire_minutes: int = 4320
+
+    # Limitation des tentatives de connexion (anti brute force) : N tentatives par IP sur une fenêtre
+    rate_limit_login_tentatives: int = Field(default=5, ge=1)
+    rate_limit_login_fenetre_secondes: int = Field(default=60, ge=1)
 
     # Origines autorisées (frontend), séparées par des virgules dans le .env
     backend_cors_origins: str = "http://localhost:3000"
