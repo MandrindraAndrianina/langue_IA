@@ -132,4 +132,10 @@ describe("getErrorMessage", () => {
     expect(getErrorMessage(new ApiError(403, "x"))).toBe("Vous n'avez pas les droits nécessaires pour cette action.");
     expect(getErrorMessage(new Error("boum"))).toBe("Une erreur est survenue. Veuillez réessayer.");
   });
+
+  it("affiche le détail d'une erreur 429 (rate limiting)", () => {
+    expect(getErrorMessage(new ApiError(429, "x", "Trop de tentatives de connexion."))).toBe(
+      "Trop de tentatives de connexion.",
+    );
+  });
 });
