@@ -33,6 +33,7 @@ interne, sans authentification propre. Aucune variable `NEXT_PUBLIC_IA_URL` n'ex
 | 403 | Compte inactif/suspendu (connexion) ou droits insuffisants | Message dédié |
 | 409 | Ressource déjà existante (e-mail déjà utilisé) | Message dédié sur le champ e-mail |
 | 422 | Données refusées | Affiche `detail` (premier message s'il s'agit d'une liste) |
+| 429 | Trop de tentatives de connexion (rate limiting) | Message d'erreur ; attendre le délai indiqué par `Retry-After` avant de réessayer |
 | 5xx | Panne | « Le serveur rencontre un problème », une seule nouvelle tentative pour les lectures |
 
 ## Objet `Utilisateur`
@@ -78,7 +79,8 @@ Renvoyé par la connexion, le profil et la liste d'administration. Il reprend le
 { "access_token": "<jwt>", "token_type": "bearer", "utilisateur": { /* Utilisateur */ } }
 ```
 
-Erreurs : **401** identifiants incorrects, **403** compte `INACTIF` ou `SUSPENDU`.
+Erreurs : **401** identifiants incorrects, **403** compte `INACTIF` ou `SUSPENDU`, **429** trop de tentatives
+depuis la même adresse IP (réponse avec `Retry-After`, 5 tentatives par minute par défaut).
 
 ### `POST /auth/register` — publique
 
