@@ -229,6 +229,16 @@ class ResultatBilanIA(_ModeleIA):
 
     erreurs: list[ErreurRecurrenteIA] = Field(default_factory=list, max_length=ERREURS_BILAN_MAX)
 
+    @model_validator(mode="after")
+    def verifier_unicite(self) -> "ResultatBilanIA":
+        titres: set[str] = set()
+        for element in self.erreurs:
+            cle = element.titre.casefold()
+            if cle in titres:
+                raise ValueError(f"L'erreur « {element.titre} » est présente deux fois dans le bilan.")
+            titres.add(cle)
+        return self
+
 
 class ReponseBilanIA(_ModeleIA):
     """Enveloppe de succès de l'agent de bilan de fin de session."""

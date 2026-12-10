@@ -319,8 +319,9 @@ def test_client_appelle_la_route_de_bilan(service_ia) -> None:
             }
         },
         {"resultat": {"erreurs": [{"titre": "Erreur incomplète"}]}},
+        {"resultat": {"erreurs": [ERREURS[0], {**ERREURS[0], "exemple": "autre extrait"}]}},
     ],
-    ids=["autre-agent", "quatre-erreurs", "erreur-incomplete"],
+    ids=["autre-agent", "quatre-erreurs", "erreur-incomplete", "titres-dupliques"],
 )
 def test_client_refuse_un_bilan_hors_contrat(service_ia, corps: dict[str, object]) -> None:
     contenu = {**enveloppe(requete_ia().request_id), **corps}
