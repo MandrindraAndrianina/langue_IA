@@ -1,8 +1,11 @@
 """Administration des formateurs : GET /formateurs, POST /formateurs, PATCH /formateurs/{id_user}."""
 
+from datetime import timedelta
+
 from app.core.security import USAGE_REINITIALISATION, lire_jeton
-from app.models import Role, StatutUtilisateur
+from app.models import Role, StatutAtelier, StatutUtilisateur
 from tests.conftest import creer_utilisateur, entete
+from tests.fabriques_ateliers import creer_atelier, creer_formateur
 
 # Référentiel chargé avant chaque test : 1 Français, 2 Anglais, 3 Mandarin, 4 Italien, 5 Allemand
 NOUVEAU = {
@@ -12,7 +15,7 @@ NOUVEAU = {
     "telephone": "+261 34 12 345 67",
     "type_contrat": "CDD",
     "certifications": "  DALF C1  ",
-    "id_langues": [3, 1, 3],
+    "id_langue": 3,
 }
 
 
@@ -50,7 +53,9 @@ class TestListe:
         assert [f["nom"] for f in corps["items"]] == ["RABE", "RAKOTOBE", "RANDRIA"]
         premier = corps["items"][0]
         assert premier["role"] == "FORMATEUR"
-        assert {"type_contrat", "certifications", "langues_enseignees"} <= premier.keys()
+        assert {"type_contrat", "certifications", "langue_enseignee"} <= premier.keys()
+        # Compte créé sans langue (comme après un changement de rôle) : langue à choisir
+        assert premier["langue_enseignee"] is None
         assert "mot_de_passe" not in premier
 
     def test_recherche_filtre_par_statut_et_pagine(self, client, db, admin_entete):
@@ -88,7 +93,7 @@ class TestCreation:
             "ACTIF",
         )
         assert (corps["type_contrat"], corps["certifications"]) == ("CDD", "DALF C1")
-        assert sorted(lg["code"] for lg in corps["langues_enseignees"]) == ["fr", "zh"]
+        assert corps["langue_enseignee"] == {"id_langue": 3, "code": "zh", "libelle": "Mandarin"}
 
         # Lien d'invitation : jeton de réinitialisation qui permet de choisir le mot de passe
         [(destinataire, prenom, jeton)] = envoyes
@@ -111,8 +116,9 @@ class TestCreation:
         assert creer(client, admin_entete).status_code == 409
 
         cas = [
-            ({"email": "autre@exemple.com", "id_langues": []}, None),
-            ({"email": "autre@exemple.com", "id_langues": [1, 999]}, "Langue inconnue : 999."),
+            ({"email": "autre@exemple.com", "id_langue": None}, None),
+            ({"email": "autre@exemple.com", "id_langue": [1, 2]}, None),
+            ({"email": "autre@exemple.com", "id_langue": 999}, "Langue inconnue : 999."),
             ({"email": "autre@exemple.com", "type_contrat": "STAGE"}, None),
             ({"email": "autre@exemple.com", "type_contrat": None}, None),
             ({"email": "autre@exemple.com", "certifications": "x" * 501}, "500 caractères"),
@@ -125,17 +131,27 @@ class TestCreation:
                 detail = reponse.json()["detail"]
                 texte = detail if isinstance(detail, str) else detail[0]["msg"]
                 assert message in texte, champs
+        # La langue est obligatoire à la création
+        sans_langue = {cle: valeur for cle, valeur in NOUVEAU.items() if cle != "id_langue"}
+        assert client.post("/api/v1/formateurs", headers=admin_entete, json=sans_langue).status_code == 422
 
 
 class TestModification:
-    def test_modifie_seulement_les_champs_envoyes_et_remplace_les_langues(self, client, admin_entete):
+    def test_modifie_seulement_les_champs_envoyes_et_remplace_la_langue(self, client, admin_entete):
         cree = creer(client, admin_entete).json()
 
-        reponse = modifier(client, admin_entete, cree["id_user"], type_contrat="CDI", id_langues=[2])
+        reponse = modifier(client, admin_entete, cree["id_user"], type_contrat="CDI", id_langue=2)
         assert reponse.status_code == 200
         corps = reponse.json()
         assert (corps["prenom"], corps["type_contrat"], corps["certifications"]) == ("Lova", "CDI", "DALF C1")
-        assert [lg["code"] for lg in corps["langues_enseignees"]] == ["en"]
+        assert corps["langue_enseignee"]["code"] == "en"
+        # Sans id_langue (ou à null), la langue reste la même
+        assert (
+            modifier(client, admin_entete, cree["id_user"], prenom="Lovasoa").json()["langue_enseignee"]["code"] == "en"
+        )
+        assert (
+            modifier(client, admin_entete, cree["id_user"], id_langue=None).json()["langue_enseignee"]["code"] == "en"
+        )
 
         corps = modifier(client, admin_entete, cree["id_user"], telephone=None, certifications="").json()
         assert (corps["telephone"], corps["certifications"]) == (None, None)
@@ -157,5 +173,35 @@ class TestModification:
         # Un utilisateur d'un autre rôle n'est pas un formateur
         assert modifier(client, admin_entete, apprenant.id_user, prenom="Jean").status_code == 404
         assert modifier(client, admin_entete, formateur.id_user, email="rova@exemple.com").status_code == 409
-        assert modifier(client, admin_entete, formateur.id_user, id_langues=[]).status_code == 422
-        assert modifier(client, admin_entete, formateur.id_user, id_langues=[999]).status_code == 422
+        assert modifier(client, admin_entete, formateur.id_user, id_langue=[1]).status_code == 422
+        assert modifier(client, admin_entete, formateur.id_user, id_langue=999).status_code == 422
+
+    def test_choisit_la_langue_d_un_compte_devenu_formateur(self, client, db, admin_entete):
+        formateur = creer_utilisateur(db, Role.FORMATEUR, email="hery@exemple.com")
+        corps = modifier(client, admin_entete, formateur.id_user, id_langue=1).json()
+        assert corps["langue_enseignee"]["code"] == "fr"
+
+
+class TestChangementDeLangue:
+    """Un formateur n'enseigne qu'une langue : ses ateliers à venir doivent rester dans sa langue (R2)."""
+
+    def test_refuse_avec_un_atelier_a_venir_dans_l_ancienne_langue(self, client, db, admin_entete):
+        formateur = creer_formateur(db, code_langue="en")
+        creer_atelier(db, formateur, code_langue="en")
+
+        reponse = modifier(client, admin_entete, formateur.id_user, id_langue=1)
+        assert reponse.status_code == 409
+        assert "ateliers à venir" in reponse.json()["detail"]
+        db.refresh(formateur.formateur)
+        assert formateur.formateur.langue_enseignee.code == "en"
+        # Renvoyer la langue actuelle n'est pas un changement
+        assert modifier(client, admin_entete, formateur.id_user, id_langue=2).status_code == 200
+
+    def test_accepte_si_les_ateliers_sont_passes_ou_annules(self, client, db, admin_entete):
+        formateur = creer_formateur(db, code_langue="en")
+        creer_atelier(db, formateur, code_langue="en", dans=-timedelta(days=2))
+        creer_atelier(db, formateur, code_langue="en", statut=StatutAtelier.ANNULE)
+
+        reponse = modifier(client, admin_entete, formateur.id_user, id_langue=1)
+        assert reponse.status_code == 200
+        assert reponse.json()["langue_enseignee"]["code"] == "fr"

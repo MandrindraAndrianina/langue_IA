@@ -1,52 +1,23 @@
 """Modèles persistants du test de diagnostic linguistique.
 
-Persistance du diagnostic linguistique : banque de questions par langue et niveau, tentative d'un
-apprenant sur une cible (langue + niveau) et réponses fournies. L'évaluation, destinée à être
-renseignée par le service IA, reste nulle tant qu'elle n'a pas été calculée.
+Persistance du diagnostic linguistique : les questions sont des exercices de la banque unique
+(`app.models.parcours.Exercice`, US-N01), avec une tentative d'apprenant sur une cible (langue +
+niveau) et les réponses fournies. L'évaluation, destinée à être renseignée par le service IA,
+reste nulle tant qu'elle n'a pas été calculée.
 """
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Numeric, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, synonym
 
 from app.core.database import Base
 from app.models.enums import EnumEntier, StatutDiagnostic
 from app.models.pedagogie import Langue, Niveau
 
-
-class Question(Base):
-    __tablename__ = "question"
-    __table_args__ = (
-        CheckConstraint("type_reponse IN ('choix', 'texte', 'audio')", name="ck_question_type_reponse"),
-        CheckConstraint(
-            "reponse_correcte IS NULL OR (type_reponse = 'choix' AND choix IS NOT NULL)",
-            name="ck_question_reponse_correcte_choix",
-        ),
-        Index("ix_question_id_langue_id_niveau", "id_langue", "id_niveau"),
-    )
-
-    id_question: Mapped[int] = mapped_column(primary_key=True)
-    enonce: Mapped[str] = mapped_column(Text)
-    # Compétence évaluée (« compréhension orale », « expression écrite »…) : vocabulaire ouvert,
-    # à confirmer avec l'équipe avant de figer une énumération (comme Administrateur.niveau_acces)
-    competence: Mapped[str] = mapped_column(String(50))
-    type_reponse: Mapped[str] = mapped_column(String(10), default="choix")
-    choix: Mapped[list[str] | None] = mapped_column(JSONB)
-    # Clé privée du scoring déterministe, jamais incluse dans QuestionOut.
-    reponse_correcte: Mapped[str | None] = mapped_column(Text)
-    support: Mapped[str | None] = mapped_column(Text)
-    audio_url: Mapped[str | None] = mapped_column(Text)
-    audio_texte: Mapped[str | None] = mapped_column(Text)
-    id_langue: Mapped[int] = mapped_column(ForeignKey("langue.id_langue", ondelete="RESTRICT"))
-    # Une question d'une langue ne porte que des niveaux ouverts pour cette langue (contrôle des routes)
-    id_niveau: Mapped[int] = mapped_column(ForeignKey("niveau.id_niveau", ondelete="RESTRICT"))
-
-    # Pas de relation inverse depuis Langue ou Niveau : les clés étrangères ON DELETE RESTRICT
-    # empêchent seules la suppression d'une langue ou d'un niveau encore utilisés.
-    langue: Mapped[Langue] = relationship()
-    niveau: Mapped[Niveau] = relationship()
+# La table `question` a fusionné dans `exercice` (US-N01). Les anciens attributs sont
+# conservés comme alias transitoires sur `Exercice` ; voir `app/models/parcours.py`.
 
 
 class TestDiagnostic(Base):
@@ -64,6 +35,10 @@ class TestDiagnostic(Base):
     date_fin: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Pourcentage déterministe sur 100, calculé à la clôture du test.
     score: Mapped[float | None] = mapped_column(Numeric(5, 2))
+    # Questions exactes de cette tentative, ordonnées et figées à son démarrage.
+    questions_ids: Mapped[list[int]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
     # Niveau de référence estimé à l'issue du diagnostic.
     id_niveau_final: Mapped[int | None] = mapped_column(ForeignKey("niveau.id_niveau", ondelete="RESTRICT"))
     # Enveloppe validée de l'agent Diagnostic (PRE-05) ; null tant que l'analyse n'a pas abouti.
@@ -82,16 +57,20 @@ class TestDiagnostic(Base):
 class Reponse(Base):
     __tablename__ = "reponse"
 
-    # Une seule réponse par question donnée dans une même tentative
-    __table_args__ = (UniqueConstraint("id_tentative", "id_question"),)
+    # Une seule réponse par exercice donné dans une même tentative
+    __table_args__ = (UniqueConstraint("id_tentative", "id_exercice", name="uq_reponse_tentative_exercice"),)
 
     id_reponse: Mapped[int] = mapped_column(primary_key=True)
     id_tentative: Mapped[int] = mapped_column(ForeignKey("test_diagnostic.id_test", ondelete="CASCADE"))
-    # Une question supprimée emporterait l'historique des réponses : refusée tant qu'elle est utilisée
-    id_question: Mapped[int] = mapped_column(ForeignKey("question.id_question", ondelete="RESTRICT"), index=True)
+    # Un exercice supprimé emporterait l'historique des réponses : refusé tant qu'il est utilisé
+    id_exercice: Mapped[int] = mapped_column(
+        ForeignKey("exercice.id_exercice", name="fk_reponse_id_exercice", ondelete="RESTRICT"), index=True
+    )
+    id_question = synonym("id_exercice")  # alias transitoire, contrat IA inchangé (T2)
     reponse_fournie: Mapped[str] = mapped_column(Text)
     # Données d'évaluation (juste/faux, score, commentaire IA) ; null tant qu'elle est en attente
     evaluation: Mapped[dict | None] = mapped_column(JSONB)
 
     tentative: Mapped[TestDiagnostic] = relationship(back_populates="reponses")
-    question: Mapped[Question] = relationship()
+    exercice: Mapped["Exercice"] = relationship()  # noqa: F821
+    question = synonym("exercice")

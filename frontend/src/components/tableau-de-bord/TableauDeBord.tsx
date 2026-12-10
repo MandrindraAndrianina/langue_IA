@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useSession } from "@/hooks/useSession";
 import { ACCUEIL_PAR_ROLE, NAVIGATION } from "@/lib/navigation";
 import { ROLE_LABELS } from "@/lib/roles";
+import TableauDeBordApprenant from "./TableauDeBordApprenant";
+import TableauDeBordFormateur from "./TableauDeBordFormateur";
 
 const SOUS_TITRES = {
   APPRENANT: "Retrouvez votre parcours, vos ateliers et vos inscriptions.",
@@ -18,6 +20,8 @@ const SOUS_TITRES = {
 export default function TableauDeBord() {
   const { utilisateur } = useSession();
   if (!utilisateur) return null;
+  if (utilisateur.role === "APPRENANT") return <TableauDeBordApprenant prenom={utilisateur.prenom} />;
+  if (utilisateur.role === "FORMATEUR") return <TableauDeBordFormateur prenom={utilisateur.prenom} />;
 
   const rubriques = NAVIGATION[utilisateur.role].filter((item) => item.href !== ACCUEIL_PAR_ROLE[utilisateur.role]);
 
@@ -26,6 +30,10 @@ export default function TableauDeBord() {
       <p className="eyebrow">Espace {ROLE_LABELS[utilisateur.role].toLowerCase()}</p>
       <h1 className="mt-2">Bonjour {utilisateur.prenom}</h1>
       <p className="mt-1 text-base text-content-secondary">{SOUS_TITRES[utilisateur.role]}</p>
+      <p role="note" data-testid="etat-modules" className="mt-3 text-small text-content-secondary">
+        Les rubriques « Bientôt » ne sont pas livrées : aucun lien actif ni donnée simulée n&apos;y est présenté. Les
+        écrans marqués « données simulées » servent uniquement à la démonstration.
+      </p>
 
       <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {rubriques.map(({ label, href, icon: Icon, bientot }) => {

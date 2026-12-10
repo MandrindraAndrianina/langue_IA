@@ -32,9 +32,9 @@ const toFormValues = (f: Formateur | null): FormateurFormValues =>
         telephone: formatTelephone(f.telephone ?? ""),
         typeContrat: f.typeContrat ?? "",
         certifications: f.certifications ?? "",
-        idLangues: f.languesEnseignees.map((l) => l.idLangue),
+        idLangue: f.langueEnseignee?.idLangue ?? null,
       }
-    : { prenom: "", nom: "", email: "", telephone: "", typeContrat: "", certifications: "", idLangues: [] };
+    : { prenom: "", nom: "", email: "", telephone: "", typeContrat: "", certifications: "", idLangue: null };
 
 const toPayload = (v: FormateurFormValues): FormateurPayload => ({
   prenom: normaliserEspaces(v.prenom),
@@ -43,7 +43,8 @@ const toPayload = (v: FormateurFormValues): FormateurPayload => ({
   telephone: normaliserEspaces(v.telephone) || null,
   typeContrat: v.typeContrat as TypeContrat,
   certifications: v.certifications.trim() || null,
-  idLangues: v.idLangues,
+  // La validation garantit qu'une langue est choisie
+  idLangue: v.idLangue ?? undefined,
 });
 
 interface FormateurPanelProps {
@@ -53,7 +54,7 @@ interface FormateurPanelProps {
   onSaved: (formateur: Formateur) => void;
 }
 
-/** Ajout ou modification d'un formateur : identité, contrat, certifications et langues enseignées. */
+/** Ajout ou modification d'un formateur : identité, contrat, certifications et langue enseignée (une seule). */
 export default function FormateurPanel({ formateur, onClose, onSaved }: FormateurPanelProps) {
   const creer = useCreerFormateur();
   const modifier = useModifierFormateur();
@@ -76,7 +77,10 @@ export default function FormateurPanel({ formateur, onClose, onSaved }: Formateu
     form.setField(name, value);
   };
 
-  const emailPris = mutation.error instanceof ApiError && mutation.error.status === HTTP_STATUS.CONFLICT;
+  const conflit = mutation.error instanceof ApiError && mutation.error.status === HTTP_STATUS.CONFLICT ? mutation.error : null;
+  // Deux refus 409 : e-mail déjà pris, ou changement de langue alors que le formateur a des ateliers à venir
+  const conflitAteliers = Boolean(conflit?.detail && /atelier/i.test(conflit.detail));
+  const emailPris = Boolean(conflit) && !conflitAteliers;
 
   return (
     <SidePanel
@@ -86,7 +90,9 @@ export default function FormateurPanel({ formateur, onClose, onSaved }: Formateu
       locked={mutation.isPending}
     >
       <form onSubmit={handleSubmit} noValidate>
-        {mutation.isError && <Alert className="mt-4">{getErrorMessage(mutation.error, ERREURS)}</Alert>}
+        {mutation.isError && (
+          <Alert className="mt-4">{getErrorMessage(mutation.error, conflitAteliers ? {} : ERREURS)}</Alert>
+        )}
 
         <FormField id="formateur-prenom" label="Prénom *" error={errors.prenom}>
           {(field) => (
@@ -148,7 +154,7 @@ export default function FormateurPanel({ formateur, onClose, onSaved }: Formateu
           )}
         </FormField>
 
-        <ChoixLangues choisies={values.idLangues} error={errors.idLangues} onChange={(ids) => setField("idLangues", ids)} />
+        <ChoixLangue choisie={values.idLangue} error={errors.idLangue} onChange={(id) => setField("idLangue", id)} />
 
         <FormField
           id="formateur-certifications"
@@ -184,19 +190,19 @@ export default function FormateurPanel({ formateur, onClose, onSaved }: Formateu
   );
 }
 
-interface ChoixLanguesProps {
-  choisies: number[];
+interface ChoixLangueProps {
+  choisie: number | null;
   error?: string;
-  onChange: (idLangues: number[]) => void;
+  onChange: (idLangue: number) => void;
 }
 
-/** Cases à cocher des langues du catalogue enseignées par le formateur (table FormateurLangue). */
-function ChoixLangues({ choisies, error, onChange }: ChoixLanguesProps) {
+/** Boutons radio des langues du catalogue : un formateur n'enseigne qu'une seule langue (formateur.id_langue). */
+function ChoixLangue({ choisie, error, onChange }: ChoixLangueProps) {
   const langues = useLanguesChoix();
 
   return (
     <fieldset className="mt-4" aria-invalid={Boolean(error)} aria-describedby={error ? "formateur-langues-message" : undefined}>
-      <legend className="mb-1.5 font-medium text-content">Langues enseignées *</legend>
+      <legend className="mb-1.5 font-medium text-content">Langue enseignée *</legend>
 
       <div className={`rounded-btn border bg-surface ${error ? "border-error" : "border-border"}`}>
         {langues.isError ? (
@@ -219,12 +225,11 @@ function ChoixLangues({ choisies, error, onChange }: ChoixLanguesProps) {
               <li key={l.idLangue}>
                 <label className="flex cursor-pointer items-center gap-3 px-4 py-2.5 hover:bg-background/60">
                   <input
-                    type="checkbox"
-                    checked={choisies.includes(l.idLangue)}
-                    onChange={(e) =>
-                      onChange(e.target.checked ? [...choisies, l.idLangue] : choisies.filter((id) => id !== l.idLangue))
-                    }
-                    className="h-4 w-4 shrink-0 cursor-pointer rounded accent-primary"
+                    type="radio"
+                    name="formateur-langue"
+                    checked={choisie === l.idLangue}
+                    onChange={() => onChange(l.idLangue)}
+                    className="h-4 w-4 shrink-0 cursor-pointer accent-primary"
                   />
                   <span className="text-content">{l.libelle}</span>
                   <span className="ml-auto text-small text-content-secondary">{l.code.toUpperCase()}</span>

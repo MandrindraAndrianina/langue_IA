@@ -16,6 +16,7 @@ class CodeErreur(str, Enum):
 
     # Entrée et routage
     ENTREE_INVALIDE = "ENTREE_INVALIDE"
+    ACCES_REFUSE = "ACCES_REFUSE"
     AGENT_INCONNU = "AGENT_INCONNU"
     TAILLE_DEPASSEE = "TAILLE_DEPASSEE"
     QUOTA_DEPASSE = "QUOTA_DEPASSE"
@@ -33,6 +34,14 @@ class CodeErreur(str, Enum):
     CORPUS_INDISPONIBLE = "CORPUS_INDISPONIBLE"
     PROMPT_INTROUVABLE = "PROMPT_INTROUVABLE"
 
+    # Synthèse vocale (US163)
+    TTS_DESACTIVE = "TTS_DESACTIVE"
+    TTS_INDISPONIBLE = "TTS_INDISPONIBLE"
+    TTS_TIMEOUT = "TTS_TIMEOUT"
+    TTS_CONFIGURATION = "TTS_CONFIGURATION"
+    TTS_REQUETE_INVALIDE = "TTS_REQUETE_INVALIDE"
+    TTS_REPONSE_INVALIDE = "TTS_REPONSE_INVALIDE"
+
     # Interne
     ERREUR_INTERNE = "ERREUR_INTERNE"
 
@@ -40,6 +49,7 @@ class CodeErreur(str, Enum):
 # Messages publics : une ligne, aucune donnée d'entrée, aucun détail de fournisseur.
 MESSAGES_PUBLICS: dict[CodeErreur, str] = {
     CodeErreur.ENTREE_INVALIDE: "L'entrée ne respecte pas le contrat attendu par l'agent.",
+    CodeErreur.ACCES_REFUSE: "Appel interne non autorisé.",
     CodeErreur.AGENT_INCONNU: "L'agent demandé n'existe pas ou sa version est inconnue.",
     CodeErreur.TAILLE_DEPASSEE: "La requête dépasse la taille autorisée.",
     CodeErreur.QUOTA_DEPASSE: "Le quota de requêtes est atteint, réessayez plus tard.",
@@ -52,6 +62,12 @@ MESSAGES_PUBLICS: dict[CodeErreur, str] = {
     CodeErreur.LLM_REPONSE_INVALIDE: "Le fournisseur LLM a renvoyé une réponse inexploitable.",
     CodeErreur.CORPUS_INDISPONIBLE: "Le corpus documentaire est momentanément indisponible.",
     CodeErreur.PROMPT_INTROUVABLE: "Le prompt de l'agent est introuvable.",
+    CodeErreur.TTS_DESACTIVE: "La synthèse vocale n'est pas activée sur ce service.",
+    CodeErreur.TTS_INDISPONIBLE: "Le service de synthèse vocale est momentanément indisponible.",
+    CodeErreur.TTS_TIMEOUT: "Le service de synthèse vocale n'a pas répondu dans le délai imparti.",
+    CodeErreur.TTS_CONFIGURATION: "La configuration de la synthèse vocale est invalide.",
+    CodeErreur.TTS_REQUETE_INVALIDE: "Le service de synthèse vocale a refusé la requête.",
+    CodeErreur.TTS_REPONSE_INVALIDE: "Le service de synthèse vocale a renvoyé une réponse inexploitable.",
     CodeErreur.ERREUR_INTERNE: "Une erreur interne est survenue pendant l'exécution de l'agent.",
 }
 
@@ -65,6 +81,9 @@ CODES_RETRYABLES: frozenset[CodeErreur] = frozenset(
         CodeErreur.LLM_LIMITE_REQUETES,
         CodeErreur.LLM_REPONSE_INVALIDE,
         CodeErreur.CORPUS_INDISPONIBLE,
+        CodeErreur.TTS_INDISPONIBLE,
+        CodeErreur.TTS_TIMEOUT,
+        CodeErreur.TTS_REPONSE_INVALIDE,
     }
 )
 
@@ -72,6 +91,7 @@ CODES_RETRYABLES: frozenset[CodeErreur] = frozenset(
 # servent surtout à la supervision et aux tests du gestionnaire d'erreurs.
 STATUTS_HTTP: dict[CodeErreur, int] = {
     CodeErreur.ENTREE_INVALIDE: 422,
+    CodeErreur.ACCES_REFUSE: 401,
     CodeErreur.AGENT_INCONNU: 404,
     CodeErreur.TAILLE_DEPASSEE: 413,
     CodeErreur.QUOTA_DEPASSE: 429,
@@ -84,6 +104,12 @@ STATUTS_HTTP: dict[CodeErreur, int] = {
     CodeErreur.LLM_REPONSE_INVALIDE: 502,
     CodeErreur.CORPUS_INDISPONIBLE: 503,
     CodeErreur.PROMPT_INTROUVABLE: 500,
+    CodeErreur.TTS_DESACTIVE: 503,
+    CodeErreur.TTS_INDISPONIBLE: 503,
+    CodeErreur.TTS_TIMEOUT: 504,
+    CodeErreur.TTS_CONFIGURATION: 500,
+    CodeErreur.TTS_REQUETE_INVALIDE: 502,
+    CodeErreur.TTS_REPONSE_INVALIDE: 502,
     CodeErreur.ERREUR_INTERNE: 500,
 }
 

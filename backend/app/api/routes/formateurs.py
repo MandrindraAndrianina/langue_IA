@@ -6,6 +6,7 @@ Pas de suppression : un formateur est lié à ses ateliers (ON DELETE RESTRICT),
 
 import secrets
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.api.deps import DbSession, Pagination, UtilisateurConnecte, permission_requise
 from app.core.config import get_settings
 from app.core.security import creer_jeton_reinitialisation, hacher_mot_de_passe
-from app.models import Formateur, Langue, Role, StatutUtilisateur, Utilisateur
+from app.models import Atelier, Formateur, Langue, Role, StatutAtelier, StatutUtilisateur, Utilisateur
 from app.schemas.bilan import BilanFormateurOut
 from app.schemas.formateurs import FormateurCreate, FormateurOut, FormateurUpdate, PageFormateurs
 from app.services.bilan_session import lister_bilans_formateur
@@ -25,16 +26,32 @@ from app.services.recherche import contient
 router = APIRouter(prefix="/formateurs", tags=["administration des formateurs"])
 
 
-def _langues(db: Session, id_langues: list[int]) -> list[Langue]:
-    """422 si un identifiant ne correspond à aucune langue."""
-    ids = list(dict.fromkeys(id_langues))
-    langues = db.scalars(select(Langue).where(Langue.id_langue.in_(ids))).all()
-    inconnues = set(ids) - {langue.id_langue for langue in langues}
-    if inconnues:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, f"Langue inconnue : {', '.join(map(str, sorted(inconnues)))}."
+def _langue(db: Session, id_langue: int) -> Langue:
+    """422 si l'identifiant ne correspond à aucune langue."""
+    langue = db.get(Langue, id_langue)
+    if langue is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Langue inconnue : {id_langue}.")
+    return langue
+
+
+def _verifier_changement_langue(db: Session, formateur: Formateur, id_langue: int) -> None:
+    """409 si le formateur anime un atelier à venir, non annulé, dans une autre langue que la nouvelle (R2)."""
+    en_conflit = db.scalar(
+        select(Atelier.id_atelier)
+        .where(
+            Atelier.id_formateur == formateur.id_user,
+            Atelier.statut != StatutAtelier.ANNULE,
+            Atelier.date_heure > datetime.now(UTC),
+            Atelier.id_langue != id_langue,
         )
-    return list(langues)
+        .limit(1)
+    )
+    if en_conflit is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Ce formateur anime des ateliers à venir dans sa langue actuelle : annulez-les ou réaffectez-les avant de "
+            "changer de langue.",
+        )
 
 
 def _verifier_email_libre(db: Session, email: str) -> None:
@@ -78,9 +95,9 @@ def lister_bilans(
     db: DbSession,
     utilisateur: UtilisateurConnecte,
 ) -> list[BilanFormateurOut]:
-    """Bilans des apprenants pour les langues enseignées par le formateur connecté (US158)."""
+    """Bilans des apprenants pour la langue enseignée par le formateur connecté (US158)."""
     if utilisateur.role != Role.FORMATEUR:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Seul un formateur peut consulter les bilans de ses langues.")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Seul un formateur peut consulter les bilans de sa langue.")
     id_user = utilisateur.id_user
     db.close()
     return lister_bilans_formateur(id_user)
@@ -94,7 +111,7 @@ def creer_formateur(
 ) -> FormateurOut:
     """Le compte est créé sans mot de passe connu : le formateur reçoit un lien pour choisir le sien."""
     _verifier_email_libre(db, donnees.email)
-    langues = _langues(db, donnees.id_langues)
+    langue = _langue(db, donnees.id_langue)
 
     utilisateur = Utilisateur(
         prenom=donnees.prenom,
@@ -107,7 +124,7 @@ def creer_formateur(
         statut=StatutUtilisateur.ACTIF,
     )
     utilisateur.formateur = Formateur(
-        type_contrat=donnees.type_contrat, certifications=donnees.certifications, langues_enseignees=langues
+        type_contrat=donnees.type_contrat, certifications=donnees.certifications, langue_enseignee=langue
     )
     db.add(utilisateur)
     db.commit()
@@ -149,8 +166,11 @@ def modifier_formateur(
         formateur.type_contrat = champs["type_contrat"]
     if "certifications" in champs:
         formateur.certifications = champs["certifications"]
-    if champs.get("id_langues") is not None:
-        formateur.langues_enseignees = _langues(db, champs["id_langues"])
+    id_langue = champs.get("id_langue")
+    if id_langue is not None and id_langue != formateur.id_langue:
+        langue = _langue(db, id_langue)
+        _verifier_changement_langue(db, formateur, id_langue)
+        formateur.langue_enseignee = langue
     db.commit()
     db.refresh(utilisateur)
     return FormateurOut.depuis(utilisateur)

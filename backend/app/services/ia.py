@@ -14,11 +14,25 @@ from pydantic import BaseModel, ValidationError
 from app.core.config import get_settings
 from app.schemas.ia import (
     ReponseBilanIA,
+    ReponseChatbotIA,
+    ReponseClotureIA,
+    ReponseCorrectionChatbotIA,
     ReponseCorrectionIA,
     ReponseDiagnosticIA,
+    ReponseExerciceIA,
+    ReponsePositionnementIA,
+    ReponseRecommandationIA,
+    ReponseTraductionChatbotIA,
     RequeteBilanIA,
+    RequeteChatbotIA,
+    RequeteClotureIA,
+    RequeteCorrectionChatbotIA,
     RequeteCorrectionIA,
     RequeteDiagnosticIA,
+    RequeteExerciceIA,
+    RequetePositionnementIA,
+    RequeteRecommandationIA,
+    RequeteTraductionChatbotIA,
 )
 
 logger = logging.getLogger(__name__)
@@ -26,6 +40,12 @@ logger = logging.getLogger(__name__)
 CHEMIN_EVALUATION = "/diagnostic/evaluer"
 CHEMIN_CORRECTION = "/correction/reponse-libre"
 CHEMIN_BILAN = "/bilan/session"
+CHEMIN_CHATBOT = "/chatbot/message"
+CHEMIN_CORRECTION_CHATBOT = "/chatbot/correction"
+CHEMIN_TRADUCTION_CHATBOT = "/chatbot/traduction"
+CHEMIN_CLOTURE_CHATBOT = "/chatbot/session/close"
+CHEMIN_EXERCICE_CHATBOT = "/chatbot/exercice"
+CHEMIN_RECOMMANDATION = "/recommandation/actions"
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -49,11 +69,17 @@ def _poster(chemin: str, requete: BaseModel, modele: type[T], transport: httpx.B
     if not base:
         raise ErreurServiceIA("non_configure")
 
+    entetes: dict[str, str] = {}
+    jeton = settings.ia_service_token.strip()
+    if jeton:
+        entetes["X-IA-Token"] = jeton
+
     try:
         with httpx.Client(timeout=settings.ia_service_timeout_s, transport=transport) as client:
             reponse = client.post(
                 f"{base.rstrip('/')}{chemin}",
                 json=requete.model_dump(mode="json", exclude_none=True),
+                headers=entetes or None,
             )
     except httpx.TimeoutException:
         raise ErreurServiceIA("timeout") from None
@@ -81,6 +107,15 @@ def evaluer_diagnostic(
     return _poster(CHEMIN_EVALUATION, requete, ReponseDiagnosticIA, transport)
 
 
+def evaluer_positionnement(
+    requete: RequetePositionnementIA,
+    *,
+    transport: httpx.BaseTransport | None = None,
+) -> ReponsePositionnementIA:
+    """Appeler l'agent Diagnostic v2 pour le test de positionnement 4 compétences."""
+    return _poster(CHEMIN_EVALUATION, requete, ReponsePositionnementIA, transport)
+
+
 def corriger_reponse_libre(
     requete: RequeteCorrectionIA,
     *,
@@ -97,3 +132,57 @@ def analyser_bilan_session(
 ) -> ReponseBilanIA:
     """Appeler l'agent de bilan (US158) et retourner ses erreurs récurrentes validées."""
     return _poster(CHEMIN_BILAN, requete, ReponseBilanIA, transport)
+
+
+def envoyer_message_chatbot(
+    requete: RequeteChatbotIA,
+    *,
+    transport: httpx.BaseTransport | None = None,
+) -> ReponseChatbotIA:
+    """Appeler l'agent Chatbot et retourner son enveloppe validée, corrections en marge comprises."""
+    return _poster(CHEMIN_CHATBOT, requete, ReponseChatbotIA, transport)
+
+
+def corriger_message_chatbot(
+    requete: RequeteCorrectionChatbotIA,
+    *,
+    transport: httpx.BaseTransport | None = None,
+) -> ReponseCorrectionChatbotIA:
+    """Appeler l'agent de correction séparée du tuteur, sans quitter la conversation."""
+    return _poster(CHEMIN_CORRECTION_CHATBOT, requete, ReponseCorrectionChatbotIA, transport)
+
+
+def traduire_message_chatbot(
+    requete: RequeteTraductionChatbotIA,
+    *,
+    transport: httpx.BaseTransport | None = None,
+) -> ReponseTraductionChatbotIA:
+    """Appeler l'agent de traduction séparée ; la clé de cache IA est l'identifiant de message transmis."""
+    return _poster(CHEMIN_TRADUCTION_CHATBOT, requete, ReponseTraductionChatbotIA, transport)
+
+
+def clore_session_chatbot(
+    requete: RequeteClotureIA,
+    *,
+    transport: httpx.BaseTransport | None = None,
+) -> ReponseClotureIA:
+    """Demander à l'agent de clôture la charge utile de mémoire long terme, sans rien persister ici."""
+    return _poster(CHEMIN_CLOTURE_CHATBOT, requete, ReponseClotureIA, transport)
+
+
+def generer_exercice_chatbot(
+    requete: RequeteExerciceIA,
+    *,
+    transport: httpx.BaseTransport | None = None,
+) -> ReponseExerciceIA:
+    """Demander un exercice ciblé à l'agent dédié et valider son enveloppe."""
+    return _poster(CHEMIN_EXERCICE_CHATBOT, requete, ReponseExerciceIA, transport)
+
+
+def recommander_actions(
+    requete: RequeteRecommandationIA,
+    *,
+    transport: httpx.BaseTransport | None = None,
+) -> ReponseRecommandationIA:
+    """Appeler l'agent Recommandation (REC-02) et retourner sa proposition validée."""
+    return _poster(CHEMIN_RECOMMANDATION, requete, ReponseRecommandationIA, transport)

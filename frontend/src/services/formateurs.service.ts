@@ -15,10 +15,10 @@ interface PageDto<T> {
   page_size: number;
 }
 
-/** Seuls les champs fournis sont envoyés ; les langues partent sous forme d'identifiants (id_langues). */
-const toBody = ({ typeContrat, idLangues, ...champs }: FormateurPayload) =>
+/** Seuls les champs fournis sont envoyés ; la langue part sous forme d'identifiant (id_langue). */
+const toBody = ({ typeContrat, idLangue, ...champs }: FormateurPayload) =>
   Object.fromEntries(
-    Object.entries({ ...champs, type_contrat: typeContrat, id_langues: idLangues }).filter(([, v]) => v !== undefined),
+    Object.entries({ ...champs, type_contrat: typeContrat, id_langue: idLangue }).filter(([, v]) => v !== undefined),
   );
 
 export const httpFormateursService = {
@@ -40,5 +40,5 @@ export const httpFormateursService = {
   },
 };
 
-/** Données simulées tant que NEXT_PUBLIC_API_MOCK=true (voir .env.development). */
+/** Données simulées tant que NEXT_PUBLIC_MODE=demo (voir .env.development). */
 export const formateursService: typeof httpFormateursService = API_MOCK ? formateursMock : httpFormateursService;

@@ -1,4 +1,4 @@
-"""Données structurées rendues dans les prompts du diagnostic, du chatbot et de la correction."""
+"""Données structurées rendues dans les prompts du diagnostic, du chatbot, de la correction et de la recommandation."""
 
 from collections.abc import Sequence
 from typing import Literal
@@ -6,22 +6,68 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 
 from app.schemas.base import ModeleStrict
-from app.schemas.chatbot import HISTORIQUE_CHATBOT_MAX, MESSAGE_CHATBOT_MAX, MessageHistorique
+from app.schemas.chatbot import (
+    EXTRAIT_CORRECTION_MAX,
+    HISTORIQUE_CHATBOT_MAX,
+    MESSAGE_CHATBOT_MAX,
+    REPONSE_CHATBOT_MAX,
+    MessageHistorique,
+    PhaseAssimil,
+    ResumeSession,
+    TypeErreurChatbot,
+)
 from app.schemas.contexte import ContexteApprenant
 from app.schemas.correction import EntreeCorrection, phase_de_lecon
-from app.schemas.diagnostic import PreuveReponse, ResultatDiagnostic
-from app.schemas.regles import CodeLangue, CodeNiveau, Competence, Referentiel, erreur, niveaux_du_referentiel
+from app.schemas.diagnostic import (
+    FormatExercice,
+    PointFaible,
+    PreuveReponse,
+    ResultatDiagnostic,
+    ResultatDiagnosticPositionnement,
+)
+from app.schemas.recommandation import RECOMMANDATIONS_MAX, TYPE_PAR_DOMAINE
+from app.schemas.regles import (
+    RESUME_MEMOIRE_MAX,
+    CodeLangue,
+    CodeNiveau,
+    Competence,
+    Referentiel,
+    erreur,
+    niveaux_du_referentiel,
+)
 
 ScenarioDiagnostic = Literal["quotidien", "entretien", "examen"]
 
 
 class ReponseDiagnosticPrompt(ModeleStrict):
-    """Réponse fournie par le backend, considérée comme une donnée non fiable."""
+    """Réponse fournie par le backend, considérée comme une donnée non fiable.
+
+    ``enonce`` est facultatif et sert uniquement à la recherche documentaire de l'agent : il est exclu de la
+    sérialisation pour ne pas modifier le contrat du prompt LLM ni exposer le corrigé éventuellement contigu.
+    """
 
     id_question: str = Field(min_length=1, max_length=64)
     competence: Competence
     type_reponse: Literal["choix", "texte", "audio"]
     contenu: str = Field(min_length=1, max_length=5000)
+    enonce: str | None = Field(default=None, max_length=2000, exclude=True)
+
+
+class ReponsePositionnementPrompt(ModeleStrict):
+    """Fait factuel du test 4 compétences, transmis au prompt v2 sans le corrigé."""
+
+    id_question: str = Field(min_length=1, max_length=64)
+    competence: Competence
+    type_reponse: Literal["choix", "texte", "audio"]
+    contenu: str = Field(min_length=1, max_length=5000)
+    enonce: str | None = Field(default=None, max_length=2000, exclude=True)
+    format: FormatExercice
+    difficulte: int = Field(ge=1)
+    justesse: bool
+    score_competence: float = Field(ge=0, le=100)
+    temps_reponse_secondes: float = Field(ge=0)
+    transcription: str | None = None
+    confiance_stt: float | None = Field(default=None, ge=0, le=1)
 
 
 def preuves_depuis_reponses(reponses: Sequence[ReponseDiagnosticPrompt]) -> tuple[PreuveReponse, ...]:
@@ -138,8 +184,31 @@ class VariablesEvaluationDiagnostic(ModeleStrict):
         return self
 
 
+class VariablesEvaluationPositionnement(VariablesEvaluationDiagnostic):
+    """Variables du prompt d'évaluation v2 : les faits enrichis sont sérialisés tels quels."""
+
+    reponses: list[ReponsePositionnementPrompt] = Field(max_length=100)
+
+
+class ExempleFewShotPositionnement(ModeleStrict):
+    """Exemple few-shot du contrat v2 : même entrée pédagogique, sortie avec justification et statut."""
+
+    scenario: ScenarioDiagnostic = "quotidien"
+    entree: EntreeExempleFewShot
+    sortie: ResultatDiagnosticPositionnement
+    justification: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def verifier_sortie(self) -> "ExempleFewShotPositionnement":
+        self.sortie.verifier_coherence(
+            self.entree.contexte_apprenant,
+            preuves_depuis_reponses(self.entree.reponses),
+        )
+        return self
+
+
 class VariablesConversationChatbot(ModeleStrict):
-    """Variables dynamiques du prompt de conversation du chatbot."""
+    """Variables dynamiques du prompt de conversation du chatbot (contrat publié 1.2.0)."""
 
     contexte_apprenant: ContexteApprenant
     historique: list[MessageHistorique] = Field(max_length=HISTORIQUE_CHATBOT_MAX)
@@ -151,6 +220,89 @@ class VariablesBilanSession(ModeleStrict):
 
     contexte_apprenant: ContexteApprenant
     historique: list[MessageHistorique] = Field(min_length=1, max_length=HISTORIQUE_CHATBOT_MAX)
+
+
+class VariablesConversationChatbotV2(ModeleStrict):
+    """Variables du prompt 1.3.0 : descripteur CECRL, niveau effectif et phase Assimil."""
+
+    contexte_apprenant: ContexteApprenant
+    historique: list[MessageHistorique] = Field(max_length=HISTORIQUE_CHATBOT_MAX)
+    message: str = Field(min_length=1, max_length=MESSAGE_CHATBOT_MAX)
+    descripteurs_rag: list[DescripteurRAGPrompt] = Field(default_factory=list, max_length=8)
+    phase_assimil: PhaseAssimil = "impregnation"
+    niveau_effectif: CodeNiveau
+    niveau_confirme: bool = False
+
+    @model_validator(mode="after")
+    def verifier_niveau_effectif(self) -> "VariablesConversationChatbotV2":
+        """Le niveau injecté doit appartenir au référentiel du contexte."""
+        if self.niveau_effectif not in niveaux_du_referentiel(self.contexte_apprenant.referentiel):
+            raise erreur("Le niveau effectif n'appartient pas au référentiel du contexte apprenant.")
+        if any(
+            descripteur.code_langue != self.contexte_apprenant.code_langue
+            or descripteur.referentiel != self.contexte_apprenant.referentiel
+            for descripteur in self.descripteurs_rag
+        ):
+            raise erreur("Les descripteurs RAG doivent correspondre à la langue et au référentiel du contexte.")
+        return self
+
+
+class VariablesCorrectionChatbot(ModeleStrict):
+    """Variables du prompt de correction en marge du chat."""
+
+    message: str = Field(min_length=1, max_length=MESSAGE_CHATBOT_MAX)
+    niveau_effectif: CodeNiveau
+    phase_assimil: PhaseAssimil
+    resume_session: str = Field(default="", max_length=RESUME_MEMOIRE_MAX)
+
+
+class VariablesTraductionChatbot(ModeleStrict):
+    """Variables du prompt de traduction d'une réponse de l'assistant vers le français."""
+
+    message: str = Field(min_length=1, max_length=REPONSE_CHATBOT_MAX)
+    code_langue: CodeLangue
+    niveau_effectif: CodeNiveau
+
+
+class VariablesMemoireChatbot(ModeleStrict):
+    """Variables du prompt de clôture : résumé courant et tours de la session, sans identité."""
+
+    code_langue: CodeLangue
+    referentiel: Referentiel
+    niveau_effectif: CodeNiveau
+    phase_assimil: PhaseAssimil
+    resume_session: ResumeSession
+    tours: list[MessageHistorique] = Field(max_length=HISTORIQUE_CHATBOT_MAX)
+
+    @model_validator(mode="after")
+    def verifier_coherence(self) -> "VariablesMemoireChatbot":
+        if self.referentiel != ("HSK" if self.code_langue == "zh" else "CECRL"):
+            raise erreur("Le référentiel ne correspond pas à la langue de la session.")
+        if self.niveau_effectif not in niveaux_du_referentiel(self.referentiel):
+            raise erreur("Le niveau effectif n'appartient pas au référentiel de la session.")
+        return self
+
+
+class VariablesExerciceChatbot(ModeleStrict):
+    """Variables du prompt d'exercice ciblé : une erreur, un niveau et un descripteur documentaire."""
+
+    contexte_apprenant: ContexteApprenant
+    type_erreur: TypeErreurChatbot
+    erreur: str = Field(min_length=1, max_length=EXTRAIT_CORRECTION_MAX)
+    niveau_effectif: CodeNiveau
+    descripteurs_rag: list[DescripteurRAGPrompt] = Field(default_factory=list, max_length=8)
+
+    @model_validator(mode="after")
+    def verifier_coherence(self) -> "VariablesExerciceChatbot":
+        contexte = self.contexte_apprenant
+        if self.niveau_effectif not in niveaux_du_referentiel(contexte.referentiel):
+            raise erreur("Le niveau effectif n'appartient pas au référentiel du contexte apprenant.")
+        if any(
+            descripteur.code_langue != contexte.code_langue or descripteur.referentiel != contexte.referentiel
+            for descripteur in self.descripteurs_rag
+        ):
+            raise erreur("Les descripteurs RAG doivent correspondre à la langue et au référentiel du contexte.")
+        return self
 
 
 class VariablesCorrectionReponseLibre(ModeleStrict):
@@ -177,4 +329,21 @@ class VariablesCorrectionReponseLibre(ModeleStrict):
             for descripteur in self.descripteurs_rag
         ):
             raise erreur("Les descripteurs RAG doivent correspondre à la langue et au référentiel de l'apprenant.")
+        return self
+
+
+class VariablesRecommandation(ModeleStrict):
+    """Variables du prompt d'actions, construites par l'agent à partir de l'entrée validée."""
+
+    contexte_apprenant: ContexteApprenant
+    points_faibles: list[PointFaible] = Field(min_length=1, max_length=RECOMMANDATIONS_MAX)
+    niveau_vise: CodeNiveau
+
+    @model_validator(mode="after")
+    def verifier_coherence(self) -> "VariablesRecommandation":
+        """Le niveau visé appartient au référentiel et chaque domaine a un type d'exercice connu."""
+        if self.niveau_vise not in niveaux_du_referentiel(self.contexte_apprenant.referentiel):
+            raise erreur("Le niveau visé n'appartient pas au référentiel du contexte apprenant.")
+        if any(point.domaine not in TYPE_PAR_DOMAINE for point in self.points_faibles):
+            raise erreur("Un point faible transmis n'a pas de type d'exercice associé.")
         return self

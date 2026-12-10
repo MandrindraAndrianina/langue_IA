@@ -11,39 +11,74 @@ impose une estimation prudente ; l'agent ne fabrique jamais de descripteur ni de
 """
 
 import logging
+from collections.abc import Sequence
 
 from pydantic import Field, ValidationError, field_validator
 
 from app.core.erreurs import ErreurCorpusIndisponible, ErreurRegistre, ErreurReponseLlm, ErreurServiceIA
 from app.harness.agent import ContexteExecution, DefinitionAgent
 from app.prompts import RegistrePrompts
+from app.prompts.registre import VERSION_EVALUATION_POSITIONNEMENT
 from app.prompts.variables import (
     DescripteurRAGPrompt,
     ReponseDiagnosticPrompt,
+    ReponsePositionnementPrompt,
     ScenarioDiagnostic,
     VariablesEvaluationDiagnostic,
+    VariablesEvaluationPositionnement,
     preuves_depuis_reponses,
 )
 from app.rag.base import (
     DESCRIPTEURS_MAX,
+    PREFIXE_IDENTIFIANT_EXPERIMENTAL,
+    PROVENANCE_EXPERIMENTALE,
     PROVENANCE_OFFICIELLE,
     PROVENANCE_SYNTHETIQUE,
     STATUT_A_VERIFIER,
     TEXTE_REQUETE_MAX,
+    VERSION_CORPUS_EXPERIMENTAL,
     RequeteRAG,
 )
 from app.rag.repli import est_descripteur_synthetique
 from app.schemas.base import ModeleStrict
 from app.schemas.contexte import ContexteApprenant
-from app.schemas.diagnostic import DiagnosticIncoherent, PreuveReponse, ResultatDiagnostic
+from app.schemas.diagnostic import (
+    DiagnosticIncoherent,
+    PreuveReponse,
+    ResultatDiagnostic,
+    ResultatDiagnosticPositionnement,
+    statut_positionnement,
+)
 from app.schemas.regles import erreur
 
 logger = logging.getLogger(__name__)
 
 CODE_AGENT = "diagnostic"
 VERSION_AGENT = "1.0.0"
+VERSION_AGENT_POSITIONNEMENT = "1.2.0"
 BUDGET_MS = 45_000
 SEUIL_ECART_IMPORTANT = 2
+
+
+def est_descripteur_experimental(descripteur: DescripteurRAGPrompt) -> bool:
+    """Indiquer si un repère provient du corpus CARCL et non du référentiel officiel."""
+    return descripteur.identifiant.startswith(PREFIXE_IDENTIFIANT_EXPERIMENTAL)
+
+
+def texte_requete_depuis_preuves(reponses: Sequence[ReponseDiagnosticPrompt]) -> str:
+    """Assembler le contexte pédagogique et la production de l'apprenant pour la recherche documentaire.
+
+    Un énoncé manquant ou vide est ignoré sans invention : la réponse seule reste transmise. La longueur est
+    bornée par le contrat ``RequeteRAG`` ; les filtres de langue, niveau et compétence sont portés par les autres
+    champs de la requête et ne sont pas répétés dans ce texte.
+    """
+    morceaux: list[str] = []
+    for reponse in reponses:
+        enonce = (reponse.enonce or "").strip()
+        if enonce:
+            morceaux.append(enonce)
+        morceaux.append(reponse.contenu)
+    return "\n".join(morceaux)[:TEXTE_REQUETE_MAX]
 
 
 class EntreeDiagnostic(ModeleStrict):
@@ -115,7 +150,7 @@ class DiagnosticAgent:
     ) -> tuple[DescripteurRAGPrompt, ...]:
         """Interroger le port RAG puis ne garder que des descripteurs sûrs et bornés."""
         apprenant = contexte.contexte
-        texte = "\n".join(reponse.contenu for reponse in entree.reponses)[:TEXTE_REQUETE_MAX]
+        texte = texte_requete_depuis_preuves(entree.reponses)
         requete = RequeteRAG(
             code_langue=apprenant.code_langue,
             referentiel=apprenant.referentiel,
@@ -138,6 +173,18 @@ class DiagnosticAgent:
             contexte.signalement.version_corpus_effective = PROVENANCE_SYNTHETIQUE
             logger.warning(
                 "Repli RAG synthetique utilise, estimation prudente attendue "
+                "(request_id=%s, agent=%s, code_langue=%s)",
+                contexte.request_id,
+                CODE_AGENT,
+                apprenant.code_langue,
+            )
+        elif descripteurs and any(est_descripteur_experimental(descripteur) for descripteur in descripteurs):
+            # Un repère CARCL reste un exercice pédagogique : le signaler comme officiel ferait d'un outil de
+            # démonstration une preuve de niveau. La version courte est bornée à 32 caractères par MetaExecution.
+            contexte.signalement.provenance = PROVENANCE_EXPERIMENTALE
+            contexte.signalement.version_corpus_effective = VERSION_CORPUS_EXPERIMENTAL
+            logger.warning(
+                "Repères pédagogiques non officiels utilisés, estimation prudente attendue "
                 "(request_id=%s, agent=%s, code_langue=%s)",
                 contexte.request_id,
                 CODE_AGENT,
@@ -243,4 +290,64 @@ def construire_definition(registre_prompts: RegistrePrompts) -> DefinitionAgent[
         version_prompt=version_prompt,
         empreinte_prompt=empreinte_prompt,
         executer=DiagnosticAgent().executer,
+    )
+
+
+class EntreeDiagnosticPositionnement(EntreeDiagnostic):
+    """Entrée du contrat v2 : chaque réponse porte les faits calculés par le scoring backend."""
+
+    reponses: list[ReponsePositionnementPrompt] = Field(min_length=1, max_length=100)
+
+
+class DiagnosticPositionnementAgent(DiagnosticAgent):
+    """Agent Diagnostic v2 : interprète les faits du test 4 compétences, sans recalculer la note."""
+
+    async def executer(
+        self,
+        entree: EntreeDiagnosticPositionnement,
+        contexte: ContexteExecution,
+    ) -> ResultatDiagnosticPositionnement:
+        apprenant = contexte.contexte
+        descripteurs = await self._recuperer_descripteurs(entree, contexte)
+        variables = VariablesEvaluationPositionnement(
+            scenario=entree.scenario,
+            code_langue=apprenant.code_langue,
+            referentiel=apprenant.referentiel,
+            reponses=entree.reponses,
+            score_preliminaire=entree.score_preliminaire,
+            contexte_apprenant=apprenant,
+            descripteurs_rag=list(descripteurs),
+        )
+        rendu = contexte.outils.registre_prompts.rendre_evaluation_diagnostic(
+            variables, version=VERSION_EVALUATION_POSITIONNEMENT
+        )
+        resultat, _meta_llm = await contexte.outils.client_llm.generer_json(
+            rendu.messages,
+            schema=ResultatDiagnosticPositionnement,
+            temperature=rendu.temperature,
+            max_tokens=rendu.max_tokens,
+        )
+        self._verifier_coherence(resultat, apprenant, list(entree.reponses))
+        # Le statut est déterministe : une transcription sous le seuil ne peut pas être tenue pour fiable.
+        resultat.statut = statut_positionnement([reponse.confiance_stt for reponse in entree.reponses])
+        self._signaler_ecart(resultat, contexte)
+        return resultat
+
+
+def construire_definition_positionnement(
+    registre_prompts: RegistrePrompts,
+) -> DefinitionAgent[EntreeDiagnosticPositionnement, ResultatDiagnosticPositionnement]:
+    """Déclarer la version 1.2.0 à côté de la v1 : le Harness sélectionne par `version_agent`."""
+    version_prompt, empreinte_prompt = registre_prompts.identite_evaluation_diagnostic(
+        version=VERSION_EVALUATION_POSITIONNEMENT
+    )
+    return DefinitionAgent(
+        code=CODE_AGENT,
+        version=VERSION_AGENT_POSITIONNEMENT,
+        schema_entree=EntreeDiagnosticPositionnement,
+        schema_sortie=ResultatDiagnosticPositionnement,
+        budget_ms=BUDGET_MS,
+        version_prompt=version_prompt,
+        empreinte_prompt=empreinte_prompt,
+        executer=DiagnosticPositionnementAgent().executer,
     )

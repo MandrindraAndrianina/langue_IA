@@ -61,7 +61,7 @@ Ce projet vise à concevoir et développer un **système d'information intellige
 ┌───────▼──────┐ ┌───▼────────┐ ┌▼──────────────┐
 │  PostgreSQL  │ │  Redis     │ │  Microservice │
 │  Port 5432   │ │  Port 6379 │ │  IA (FastAPI) │
-│              │ │  (cache)   │ │  Port 8001    │
+│              │ │  (cache)   │ │  Interne      │
 └──────────────┘ └────────────┘ └───────┬───────┘
                                         │
                           ┌─────────────┼─────────────┐
@@ -126,7 +126,8 @@ docker compose up --build -d --wait      # ou : make up
 # Frontend   : http://localhost:3000
 # Backend    : http://localhost:8000      (santé : /health)
 # Swagger    : http://localhost:8000/docs
-# IA Service : http://localhost:8001      (santé : /health)
+# IA Service : interne à Docker, non exposé sur l'hôte (port 8001 sur back-tier)
+# Appel de santé : docker compose exec -T backend python -c "import urllib.request; urllib.request.urlopen('http://ia-service:8001/health', timeout=3)"
 # PostgreSQL et Redis : internes à Docker (en mode dev : localhost:55432 et localhost:56379)
 ```
 
@@ -145,9 +146,12 @@ Bon à savoir :
   `IA_PORT` dans `.env`. PostgreSQL et Redis ne sont pas ouverts sur la machine (pas de conflit possible avec un
   PostgreSQL déjà installé) : les services les joignent par leur nom (`db`, `redis`). En mode `dev`, ils sont
   accessibles sur `localhost:55432` et `localhost:56379` (`POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`).
-- **Données simulées** : `NEXT_PUBLIC_API_MOCK=true` (par défaut) tant que le backend n'implémente pas
-  [`docs/api/contrat-frontend.md`](docs/api/contrat-frontend.md). Cette valeur est intégrée au build du frontend :
-  relancer `docker compose up --build` après un changement (en mode `dev`, un simple redémarrage suffit).
+- **Deux presets frontend seulement** : `NEXT_PUBLIC_MODE=reel` (défaut production/CI, tout passe par le backend)
+  ou `NEXT_PUBLIC_MODE=demo` (défaut de `npm run dev`). En démo, le test de positionnement est simulé (bouton
+  « Passer » et réponses automatiques), le parcours affiché et les autres écrans viennent de `src/mocks`, mais
+  les recommandations et le chat appellent le backend puis le service IA. La connexion au compte de démo est
+  automatique (JWT réel du seed `SEED_DEMO=true`). Cette valeur est intégrée au build : relancer
+  `docker compose up --build` après un changement (en mode `dev`, un simple redémarrage suffit).
 - **Backend** : implémente le contrat du frontend (voir [`backend/README.md`](backend/README.md)). Au démarrage, il
   applique les migrations puis le seed (`backend/app/seed.py`, sans doublon) : référentiel toujours ; comptes de
   démonstration (`apprenant@`, `formateur@`, `admin@digitheque.mg`, mot de passe `Demo2026`) et banque de questions
@@ -162,22 +166,26 @@ Bon à savoir :
 ### Installation manuelle
 
 ```bash
-# Backend
+# Backend — dans un terminal dédié
 cd backend
 python -m venv venv
 source venv/bin/activate  # Windows : venv\Scripts\activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
+```
 
-# Frontend (fonctionne sans backend grâce aux données simulées : voir frontend/README.md)
+```bash
+# Frontend — dans un autre terminal
 cd frontend
 npm install
 npm run dev
+```
 
+```bash
 # IA Service
 cd ia-service
 python -m venv venv
-source venv/bin/activate
+source venv/bin/activate  # Windows : venv\Scripts\activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8001
 ```

@@ -1,7 +1,7 @@
 # Contrat d'API attendu par le frontend
 
 Ce document liste les routes que le frontend appelle déjà, avec le format exact des requêtes et des réponses.
-Tant qu'une route n'existe pas côté backend, le frontend utilise des données simulées (`NEXT_PUBLIC_API_MOCK=true`).
+Le frontend a deux presets : `NEXT_PUBLIC_MODE=reel` utilise ce contrat partout ; `NEXT_PUBLIC_MODE=demo` simule le test et le parcours affiché, mais continue d'appeler le backend pour le chat et les recommandations.
 
 - Côté frontend, les routes sont déclarées dans [`frontend/src/services/endpoints.ts`](../../frontend/src/services/endpoints.ts)
   et les conversions de format dans `frontend/src/services/*.service.ts`.
@@ -11,7 +11,8 @@ Tant qu'une route n'existe pas côté backend, le frontend utilise des données 
 ## Règle d'architecture : le navigateur ne parle jamais au service IA
 
 Le frontend n'appelle que le backend. Le service IA (`ia-service`) n'est joignable que depuis le backend, sur le réseau
-interne, sans authentification propre. Aucune variable `NEXT_PUBLIC_IA_URL` n'existe ; un test de garde
+interne, avec un jeton `X-IA-Token` interne obligatoire en environnement de production. Aucune variable `NEXT_PUBLIC_IA_URL`
+n'existe ; un test de garde
 (`frontend/src/lib/__tests__/garde-service-ia.test.ts`) l'interdit.
 
 ## Règles générales
@@ -23,7 +24,7 @@ interne, sans authentification propre. Aucune variable `NEXT_PUBLIC_IA_URL` n'ex
 | Authentification | En-tête `Authorization: Bearer <access_token>` sur toutes les routes, sauf celles marquées **publique** |
 | JWT | Le frontend lit seulement le champ `exp` (date d'expiration) ; il ne vérifie pas la signature |
 | CORS | Autoriser l'origine du frontend (`http://localhost:3000` en développement), les en-têtes `Content-Type` et `Authorization`, et les méthodes `GET, POST, PUT, PATCH, DELETE, OPTIONS` |
-| Erreurs | Format FastAPI : `{ "detail": "message" }`, ou la liste de validation par défaut (422) |
+| Erreurs | Format FastAPI : `{ "detail": "message" }`, ou la liste de validation par défaut (422). Les ateliers ajoutent un champ `code` stable (voir « Ateliers et réservations ») |
 
 ### Codes d'erreur interprétés par le frontend
 
@@ -138,7 +139,7 @@ doit conserver `roles:manage`.
 
 Les rôles existants et leurs codes (`APPRENANT`, `FORMATEUR`, `ADMINISTRATEUR`) restent stables. Les permissions
 effectivement contrôlées sont `profile:read`, `profile:write`, `users:read`, `users:manage`, `trainers:read`,
-`trainers:manage`, `pedagogy:manage`, `stats:read` et `roles:manage`.
+`trainers:manage`, `pedagogy:manage`, `stats:read`, `roles:manage` et `workshops:manage` (ateliers).
 
 ### `POST /auth/forgot-password` — publique
 
@@ -341,18 +342,26 @@ Colonnes de la table `Langue`, et ses niveaux ouverts : association **`Langue 0.
 `LangueNiveau(id_langue, id_niveau)` (voir [`docs/uml/evolutions.md`](../uml/evolutions.md)). Tous les niveaux ne
 sont pas ouverts pour toutes les langues (ex. HSK pour le mandarin, A1–C2 pour l'anglais).
 
+Chaque langue est aussi associée à ses **certifications** : association **`Langue 1 — 0..* Certification`**, table
+`certification(id_certification, id_langue, libelle)` (ex. DELF et DALF pour le français, IELTS et TOEIC pour
+l'anglais, HSK pour le mandarin).
+
 ```json
 {
   "id_langue": 3,
   "code": "zh",
   "libelle": "Mandarin",
-  "niveaux": [{ "id_niveau": 7, "code": "HSK 1", "libelle": "Mandarin – débutant" }]
+  "niveaux": [{ "id_niveau": 7, "code": "HSK 1", "libelle": "Mandarin – débutant" }],
+  "certifications": [{ "id_certification": 5, "libelle": "HSK" }]
 }
 ```
 
 - `code` : code ISO 639 en minuscules (2 ou 3 lettres), unique. Le frontend l'affiche en majuscules.
 - `niveaux` : objets `Niveau` (dans n'importe quel ordre : le frontend les trie par code). Renvoyé par les routes
   `/langues` ci-dessous ; les autres routes qui contiennent une langue (formules, tableau de bord) peuvent l'omettre.
+- `certifications` : objets `Certification`, triés par libellé. Même règle : renvoyé par les routes `/langues`
+  seulement. Une langue créée avant cette évolution peut avoir une liste vide ; elle reçoit ses certifications à sa
+  prochaine modification.
 
 ### `GET /langues`
 
@@ -368,27 +377,34 @@ Mêmes paramètres de pagination que `GET /users` (`page`, `page_size`, `search`
 ### `POST /langues`
 
 ```json
-{ "libelle": "Swahili", "code": "sw", "id_niveaux": [1, 2, 3] }
+{ "libelle": "Swahili", "code": "sw", "id_niveaux": [1, 2, 3], "certifications": ["Kiswahili Proficiency Test"] }
 ```
 
 `id_niveaux` : niveaux ouverts, **au moins un** (le frontend l'impose). Le backend crée les lignes `LangueNiveau`.
 
-**201** : `Langue` avec `niveaux`. Erreurs : **409** code déjà utilisé, **422** niveau inconnu ou liste vide.
+`certifications` : libellés des certifications de la langue, **au moins un** (le frontend l'impose). Chaque libellé
+est nettoyé (espaces en trop) et compte 1 à 100 caractères ; les doublons (sans tenir compte de la casse) sont
+fusionnés.
+
+**201** : `Langue` avec `niveaux` et `certifications`. Erreurs : **409** code déjà utilisé, **422** niveau inconnu,
+liste vide ou libellé de certification invalide.
 
 ### `PATCH /langues/{id_langue}`
 
-Modification partielle : seuls les champs envoyés (`libelle`, `code`, `id_niveaux`) sont changés.
+Modification partielle : seuls les champs envoyés (`libelle`, `code`, `id_niveaux`, `certifications`) sont changés.
 `id_niveaux` **remplace** entièrement la liste des niveaux ouverts (lignes `LangueNiveau` ajoutées ou supprimées).
+`certifications` **remplace** entièrement la liste des certifications : un libellé déjà présent (sans tenir compte de
+la casse) garde son `id_certification`, les autres sont créés, les absents sont supprimés.
 
-**200** : `Langue` à jour, avec `niveaux`. Erreurs : **409** code déjà utilisé, **404** langue inconnue,
-**422** niveau inconnu ou liste vide.
+**200** : `Langue` à jour, avec `niveaux` et `certifications`. Erreurs : **409** code déjà utilisé, **404** langue
+inconnue, **422** niveau inconnu, liste vide ou libellé de certification invalide.
 
 À vérifier côté backend : retirer un niveau d'une langue ne doit pas rendre incohérents les `Parcours`, `Exercice`
 ou `TestDiagnostic` existants de cette langue à ce niveau (refuser avec **409**, ou les conserver : à décider).
 
 ### `DELETE /langues/{id_langue}`
 
-**204** (les lignes `LangueNiveau` de la langue sont supprimées avec elle).
+**204** (les lignes `LangueNiveau` et les certifications de la langue sont supprimées avec elle).
 Erreur : **409** si la langue est utilisée (`FormuleLangue`, `Parcours`).
 
 ## Niveaux — rôle `ADMINISTRATEUR`
@@ -439,7 +455,7 @@ remplacer le contrat de persistance des réponses. Aucune suppression automatiqu
 
 ### `GET /diagnostic/langues` — rôle `APPRENANT`
 
-Langues proposées sur l'écran d'accueil du test, triées par libellé.
+Langues choisies à l'inscription par l'apprenant connecté, triées par libellé. Une langue inscrite reste incluse même si elle n'a pas encore de questions ; dans ce cas, `disponible` vaut `false`.
 
 **200** :
 
@@ -450,7 +466,7 @@ Langues proposées sur l'écran d'accueil du test, triées par libellé.
     "libelle": "Anglais",
     "cadre": "CECRL",
     "niveaux": ["A1", "A2", "B1", "B2", "C1", "C2"],
-    "nombre_questions": 10,
+    "nombre_questions": 20,
     "disponible": true
   },
   {
@@ -467,17 +483,19 @@ Langues proposées sur l'écran d'accueil du test, triées par libellé.
 - `cadre` vaut `HSK` pour le chinois (`zh`) et `CECRL` pour les autres langues : c'est aussi le référentiel du score
   final.
 - `niveaux` liste les niveaux ouverts pour la langue, du plus bas au plus haut.
-- `nombre_questions` compte les questions à choix ou à réponse textuelle du niveau de départ, c'est-à-dire le niveau
-  que `POST /diagnostic/tentatives` choisira. C'est le nombre de questions du test.
+- `nombre_questions` compte les questions à choix ou à réponse textuelle retenues sur les niveaux ouverts, jusqu'à
+  20 questions. La tentative conserve la liste choisie afin que réponses et score portent sur le même ensemble.
 - `disponible` vaut `false` tant que la langue n'a aucune question de ce type. Le frontend l'affiche alors
   « Bientôt disponible » et ne permet pas de la choisir.
+- La liste ne contient pas les langues du catalogue auxquelles l'apprenant n'est pas inscrit.
 
 Erreurs : **401** session absente ou invalide, **403** rôle autre qu'`APPRENANT`.
 
 ### `POST /diagnostic/tentatives` — rôle `APPRENANT`
 
-Crée une tentative pour la langue demandée. Le backend choisit le premier niveau ouvert qui possède au moins une
-question à choix ou à réponse textuelle.
+Crée une tentative pour la langue demandée. Le backend choisit jusqu'à 20 questions enregistrables sur les niveaux
+ouverts, en commençant par les niveaux les plus bas, puis fige leurs identifiants dans la tentative. La réponse
+contient la banque exacte à afficher, sans correction.
 
 ```json
 { "code_langue": "en" }
@@ -486,8 +504,25 @@ question à choix ou à réponse textuelle.
 **201** :
 
 ```json
-{ "id_tentative": 42, "code_langue": "en", "code_niveau": "A1" }
+{
+  "id_tentative": 42,
+  "code_langue": "en",
+  "code_niveau": "A1",
+  "questions": [
+    {
+      "id_question": "12",
+      "niveau": "A1",
+      "competence": "grammaire",
+      "type_reponse": "choix",
+      "enonce": "She ___ a student.",
+      "choix": ["is", "are", "am", "be"]
+    }
+  ]
+}
 ```
+
+`questions` contient jusqu'à 20 objets sans clé de correction. `code_niveau` est le niveau le plus bas présent dans
+la banque figée.
 
 Erreurs : **401** session absente ou invalide, **403** rôle autre qu'`APPRENANT`, **404** langue inconnue ou aucune
 question enregistrable n'est disponible.
@@ -517,6 +552,25 @@ question n'a encore été enregistrée pour cette combinaison.
 ```
 
 Une question peut également contenir `support`, `audio_url` ou `audio_texte`. Les champs sans valeur sont omis.
+
+#### Test de positionnement enrichi (champs facultatifs)
+
+Le mock frontend (`src/mocks/questions-test.mock.ts`) fournit 20 exercices par langue : 5 par compétence
+`lecture` (lire), `ecoute` (écouter), `ecrit` (écrire), `oral` (parler). Le backend réel sélectionne jusqu'à 20
+questions sur plusieurs niveaux à partir de sa banque publiée. Les réponses audio restent indisponibles côté backend ;
+les banques de démonstration actuelles proposent donc des QCM enregistrables pour l'anglais et le français.
+Les champs ci-dessous sont **optionnels** et absents des questions historiques ; le backend les expose depuis la phase 2 quand l'exercice les porte dans son `contenu`.
+Le frontend les ignore s'ils manquent. Le format pédagogique est stocké dans `contenu.format_exercice` ;
+`contenu.format` reste le type de réponse (`choix`, `texte`, `audio`).
+
+| Champ | Type | Usage |
+| --- | --- | --- |
+| `format` | `qcm`, `vrai_faux`, `texte_a_trous`, `dictee`, `parler` | Choix de l'interface et de la consigne |
+| `lettres_melangees` | `string[]` | Jetons à remettre dans l'ordre pour le mot manquant |
+| `duree_secondes` | nombre | Temps imparti à l'exercice avant passage automatique (60 s par défaut) |
+
+Sans `format`, l'ancien comportement reste inchangé (QCM, rédaction libre ou expression orale libre d'après
+`competence`). La note est calculée par le service : 20 exercices × 5 points = 100.
 
 Le frontend range les questions en quatre étapes d'après leur `competence`, dans cet ordre :
 
@@ -586,11 +640,29 @@ arrondi à deux décimales. Une nouvelle requête sur une tentative terminée re
   "max_score": 100,
   "percentage": 72.0,
   "level": "B2",
-  "framework": "CECRL"
+  "framework": "CECRL",
+  "competences": [{ "competence": "grammaire", "score": 1, "total": 2 }],
+  "points_faibles": [],
+  "phase_assimil": "impregnation"
 }
 ```
 
-`score` et `percentage` sont identiques, sur 100. La grille de référence utilisée par le backend est :
+`score` et `percentage` sont identiques, sur 100. Les trois derniers champs (`competences`, `points_faibles`,
+`phase_assimil`) viennent de l'analyse IA de la tentative, faite à la clôture ; ils sont décrits plus bas, dans la section
+de l'analyse, et absents quand elle n'existe pas.
+
+Le dossier factuel destiné à l'agent diagnostic peut aussi être fourni dans `donnees_analyse` (facultatif). Le backend
+le renvoie depuis la phase 2 pour les exercices enrichis. Chaque ligne décrit un exercice : `id_question`,
+`competence`, `format`, `difficulte` (entier ≥ 1), `justesse` (booléen), `temps_reponse_secondes` (nombre ≥ 0,
+encore à 0 côté backend tant que le client ne transmet pas la durée) et, le cas échéant, `transcription` et
+`confiance_stt` fournies plus tard par le service vocal. L'agent interprète ces faits : il ne calcule ni la note ni la
+pondération. Le frontend écarte les lignes invalides et n'affiche rien si le champ est absent.
+
+Quand la banque est enrichie, le backend renvoie aussi un `competences` déterministe (une ligne par compétence
+`lecture`/`ecoute`/`ecrit`/`oral`, avec `score` et `total`) qui prime sur l'analyse IA : l'agent interprète, il ne
+recalcule pas les scores. Sans exercice enrichi, le comportement historique est conservé.
+
+La grille de référence utilisée par le backend est :
 
 | Pourcentage | CECRL | HSK |
 | --- | --- | --- |
@@ -667,9 +739,11 @@ réponse **202** décrite plus bas reste un contrat futur : le backend ne l'éme
 | `justification.sources[]` | Descripteurs du référentiel retrouvés par le RAG | `id` (entier ou chaîne), `referentiel` (`CECRL` ou `HSK`), `niveau`, `titre` et `extrait` sont obligatoires, sinon la source est écartée ; `id` en double écarté. `url` n'est rendue cliquable que si elle est en `http(s)`. |
 
 **Repères non officiels (décision D2)** : un repère dont `id` commence par `synthetique_fallback:` provient du repli
-synthétique du service IA (US150-B), et non d'un référentiel officiel. L'écran l'étiquette « Repère non officiel » et
-affiche « Repères non officiels » au-dessus des sources. Le préfixe est défini côté service IA
-(`PREFIXE_IDENTIFIANT_SYNTHETIQUE`) et côté frontend (`PREFIXE_REPERE_NON_OFFICIEL`) ; un test vérifie la détection.
+synthétique du service IA (US150-B), et un repère dont `id` commence par `carcl:` provient du corpus expérimental
+d'exercices pédagogiques (US150-A). Aucun des deux n'est extrait d'un référentiel officiel. L'écran l'étiquette
+« Repère non officiel » et affiche « Repères non officiels » au-dessus des sources. Les préfixes sont définis côté
+service IA (`PREFIXE_IDENTIFIANT_SYNTHETIQUE`, `PREFIXE_IDENTIFIANT_EXPERIMENTAL`) et côté frontend
+(`PREFIXES_REPERES_NON_OFFICIELS`) ; un test vérifie la détection des deux.
 
 Les textes (`detail`, `resume`, `titre`, `extrait`) sont affichés tels quels, sans interprétation HTML.
 
@@ -752,8 +826,8 @@ frontend demande confirmation, et la tentative reste `EN_COURS` pour être repri
 
 ### Objet `Formateur`
 
-Un `Utilisateur` de rôle `FORMATEUR` (mêmes champs, voir plus haut), avec les colonnes de la table `Formateur` et
-ses langues enseignées (table `formateur_langue`) :
+Un `Utilisateur` de rôle `FORMATEUR` (mêmes champs, voir plus haut), avec les colonnes de la table `Formateur`,
+dont **la** langue qu'il enseigne (colonne `formateur.id_langue`) : un formateur n'enseigne qu'une seule langue.
 
 ```json
 {
@@ -768,14 +842,15 @@ ses langues enseignées (table `formateur_langue`) :
   "photo_url": null,
   "type_contrat": "CDI",
   "certifications": "DALF C2, habilitation examinateur DELF",
-  "langues_enseignees": [{ "id_langue": 1, "code": "fr", "libelle": "Français" }]
+  "langue_enseignee": { "id_langue": 1, "code": "fr", "libelle": "Français" }
 }
 ```
 
 - `type_contrat` : `CDI` | `CDD` | `VACATAIRE` | `PRESTATAIRE`, ou `null`. La colonne est un texte libre (50
   caractères) : le frontend affiche « Non renseigné » pour toute autre valeur. À valider par l'équipe.
 - `certifications` : texte libre, 500 caractères au plus, ou `null`.
-- `langues_enseignees` : objets `Langue` **sans** `niveaux`, dans n'importe quel ordre (le frontend les trie).
+- `langue_enseignee` : objet `Langue` **sans** `niveaux` ni `certifications`, ou `null` pour un compte devenu
+  formateur par changement de rôle et dont la langue n'est pas encore choisie.
 
 ### `GET /formateurs`
 
@@ -803,23 +878,25 @@ Seuls les utilisateurs de rôle `FORMATEUR` sont renvoyés, triés par nom puis 
   "telephone": null,
   "type_contrat": "CDD",
   "certifications": null,
-  "id_langues": [3]
+  "id_langue": 3
 }
 ```
 
 Le backend crée l'`Utilisateur` (rôle `FORMATEUR`, statut `ACTIF`, **sans mot de passe utilisable**), la ligne
-`Formateur` et les lignes `formateur_langue`, puis envoie au formateur un e-mail avec un lien pour choisir son mot
+`Formateur` (avec sa langue), puis envoie au formateur un e-mail avec un lien pour choisir son mot
 de passe (même jeton que `POST /auth/forgot-password`, page `/reset-password`), valable 3 jours
 (`INVITATION_TOKEN_EXPIRE_MINUTES`, 4320 par défaut). Le lien ne sert qu'une fois.
 
-`id_langues` : **au moins une** langue (le frontend l'impose) ; `type_contrat` obligatoire.
+`id_langue` : **une seule** langue, obligatoire ; `type_contrat` obligatoire.
 
-**201** : `Formateur`. Erreurs : **409** e-mail déjà utilisé, **422** langue inconnue ou liste vide.
+**201** : `Formateur`. Erreurs : **409** e-mail déjà utilisé, **422** langue inconnue ou absente.
 
 ### `PATCH /formateurs/{id_user}`
 
 Modification partielle : seuls les champs envoyés sont changés (mêmes champs que `POST`).
-`id_langues` **remplace** entièrement la liste des langues enseignées.
+`id_langue` **remplace** la langue enseignée. Refusé (**409**, `"Ce formateur anime des ateliers à venir dans sa
+langue actuelle : annulez-les ou réaffectez-les avant de changer de langue."`) tant que le formateur anime un atelier
+à venir et non annulé (`OUVERT` ou `COMPLET`) dans une autre langue que la nouvelle.
 
 Désactiver ou réactiver le formateur (après confirmation) :
 
@@ -828,14 +905,14 @@ Désactiver ou réactiver le formateur (après confirmation) :
 ```
 
 **200** : `Formateur` à jour. Erreurs : **409** e-mail déjà utilisé, **404** formateur inconnu (ou utilisateur
-d'un autre rôle), **422** langue inconnue ou liste vide.
+d'un autre rôle), **409** ateliers à venir dans l'ancienne langue, **422** langue inconnue.
 
 Pas de `DELETE` : un formateur est lié à ses ateliers (`Atelier.id_formateur`, `ON DELETE RESTRICT`), il est donc
 désactivé plutôt que supprimé. Un compte `INACTIF` est refusé à la connexion (**403**), comme pour tout utilisateur.
 
 ### `GET /formateurs/bilans` — rôle `FORMATEUR` (US158)
 
-Bilans de fin de session des apprenants, limités aux **langues enseignées par le formateur connecté** (aucune
+Bilans de fin de session des apprenants, limités à la **langue enseignée par le formateur connecté** (aucune
 relation formateur ↔ apprenant n'existe en base). Jusqu'à 100 bilans, les plus récents d'abord. Un autre rôle reçoit
 **403**.
 
@@ -845,12 +922,17 @@ relation formateur ↔ apprenant n'existe en base). Jusqu'à 100 bilans, les plu
 "conseil": "Relisez le participe passé des verbes en -er." } ] } ]`. `erreurs` contient trois éléments au plus,
 éventuellement aucun. `id_parcours` peut être `null` si le parcours a été supprimé depuis.
 
-## Parcours personnalisé (US41 à US44) — rôle `APPRENANT` — contrat frontend, routes à créer côté backend
+## Parcours personnalisé (US41 à US44) — rôle `APPRENANT` — contrat frontend
 
-Le frontend fonctionne aujourd'hui **sans backend** (`NEXT_PUBLIC_API_MOCK=true`, données de
-`frontend/src/mocks/parcours-personnalise.mock.ts`). Ce contrat décrit ce que le backend devra exposer pour le
-brancher ; seules la correction d'une rédaction (US157) et le bilan de fin de session (US158) existent côté backend.
-Conversion côté frontend : `frontend/src/services/parcours-personnalise.mapper.ts`.
+Les trois routes de lecture ci-dessous existent côté backend (`backend/app/api/routes/parcours.py`, logique dans
+`backend/app/services/lecture_parcours.py`). Le preset `NEXT_PUBLIC_MODE=demo` affiche les données simulées
+(`frontend/src/mocks/parcours-personnalise.mock.ts`) pour ces routes de lecture, mais appelle bien le backend pour
+`POST /parcours/{id}/recommandations` et les routes `/chatbot/*`. Conversion côté
+frontend : `frontend/src/services/parcours-personnalise.mapper.ts`. Les contenus simulés
+(`frontend/src/mocks/parcours-langues.ts`) existent en `fr`, `en`, `it`, `de` et `zh` (HSK). Le test simulé n'écrit
+rien dans le backend : sa langue (choix explicite de l'apprenant, conservée dans le store de session avec le
+résultat) pilote le mock une fois le test terminé ; sinon la langue est lue sur le parcours backend de l'apprenant,
+avec repli français si le backend est indisponible.
 
 Écrans : « Mon parcours » (`/espace/apprenant/parcours`), un module (`/parcours/modules/{numero}`) et une leçon
 (`/parcours/lecons/{numero}`) ; la barre latérale liste les modules sous « Mon parcours ».
@@ -879,12 +961,61 @@ est refusée (message d'erreur) plutôt qu'interprétée ; la casse n'a pas d'im
   "cadre": "CECRL", "niveaux_cadre": ["A1", "A2", "B1", "B2", "C1", "C2"],
   "niveau_depart": "A2", "niveau_vise": "B1",
   "lecon_atteinte": 23, "phase": "PASSIVE", "est_lecon_de_revision": false,
-  "modules": [{ "numero": 1, "titre": "Premiers contacts", "description": "…", "premiere_lecon": 1, "derniere_lecon": 7 }]
+  "modules": [{ "numero": 1, "titre": "Premiers contacts", "description": "…", "premiere_lecon": 1, "derniere_lecon": 7 }],
+  "progressions": [{ "numero_lecon": 23, "last_score": 78, "best_score": 78, "is_validated": true }],
+  "recommandation": null
 }
 ```
 
+`recommandation` est `null` tant que l'apprenant n'a pas demandé de recommandation (REC-03). Sinon, c'est l'objet
+décrit par `POST /parcours/{id_parcours}/recommandations` ci-dessous, tel que persisté par le backend.
+
 Statut d'un module ou d'une leçon, déduit côté frontend de `lecon_atteinte` : terminé avant, en cours, à venir après.
 **404** : aucun parcours (le frontend invite à passer le test de positionnement).
+
+`progressions` (US48) : une entrée par leçon ayant un score de leçon, triée par numéro. `last_score` = dernier score de
+leçon calculé, `best_score` = meilleur score atteint, `is_validated` = `best_score` ≥ 70 (règle du contrat « Avancement de
+la leçon »). Liste vide tant qu'aucune leçon n'est notée.
+
+> **État** : `modules` est renvoyé vide (`[]`) en attendant la décision sur le modèle des modules (table ou
+> configuration, titres et descriptions). Les autres champs sont en place. Le frontend ne lit pas encore `progressions`.
+
+### `POST /parcours/{id_parcours}/recommandations` (REC-03)
+
+Point d'entrée explicite : l'apprenant demande ou actualise ses recommandations pédagogiques. Le backend prépare la
+requête à partir des points faibles de l'analyse diagnostique et du niveau visé, appelle le service IA **sans état**
+(`POST /recommandation/actions`), revalide la réponse puis la persiste sur `parcours.recommandation_ia`. Une requête
+identique à la dernière est servie sans nouvel appel IA (idempotence) ; un rafraîchissement après une panne retente.
+
+**200** (aucun corps de requête) :
+
+```json
+{
+  "statut": "COMPLET",
+  "code_langue": "fr", "referentiel": "CECRL", "niveau_cible": "B1",
+  "recommandations": [
+    {
+      "domaine": "grammaire", "type_exercice": "GRAMMAIRE",
+      "action": "Refaire un exercice sur le passé composé.",
+      "justification": "Les formes au passé sont encore hésitantes.",
+      "priorite": 1
+    }
+  ],
+  "resume": "Une action courte : conjugaison au passé.",
+  "confiance": 0.72
+}
+```
+
+`statut` vaut `COMPLET` ou `PARTIEL`. **`PARTIEL` n'est pas une erreur** : le service IA est indisponible, hors
+contrat (langue ou niveau) ou sa réponse est incohérente ; `recommandations` est alors `[]`, `confiance` vaut `0` et
+`resume` est un message générique. Aucun code technique n'est exposé. Un domaine `expression_ecrite` sans type
+d'exercice associé produit également un résultat vide, sans appel IA.
+
+Contraintes revalidées par le backend : `niveau_cible == niveau_vise`, domaines ⊆ points faibles reçus, type
+d'exercice imposé par le domaine, priorités contiguës de 1 à N, au plus 5 actions, pas de doublon de domaine.
+`confiance = 0` implique une liste vide. En mode mock, la réponse est simulée puis relue dans `GET /parcours/en-cours`.
+
+**403** pour un rôle autre qu'apprenant ; **404** si le parcours n'appartient pas à l'apprenant connecté.
 
 ### `GET /parcours/{id_parcours}/exercices`
 
@@ -896,10 +1027,15 @@ Une ligne par `parcours_exercice` jusqu'à la leçon atteinte (le backend ne cr�
 ```
 
 `statut` : `A_FAIRE` si `score_obtenu` est `null`, `REUSSI` si ≥ 50, `A_REVOIR` sinon (seuil à confirmer).
+`intitule` vient de la clé `intitule` du `contenu` de l'exercice (`null` si absente).
+**403** pour un rôle autre qu'apprenant ; **404** si le parcours n'appartient pas à l'apprenant connecté.
 
 ### `GET /parcours/{id_parcours}/lecons/{numero_lecon}`
 
-Mêmes lignes que ci-dessus pour une leçon, plus le `contenu` de chaque exercice (texte JSON de `exercice.contenu`) :
+Mêmes lignes que ci-dessus pour une leçon, plus le `contenu` de chaque exercice. Ce `contenu` ne garde que les champs
+`format`, `consigne`, `enonce`, `choix`, `question`, `audio_url`, `texte_audio`, `phrase`, `sujet`, `message_initial`,
+`echanges_minimum`, `mots_minimum` (liste blanche : la bonne réponse et l'explication n'y figurent jamais). **403** si la
+leçon n'est pas atteinte.
 
 ```json
 { "numero_lecon": 23, "est_lecon_de_revision": false, "code_langue": "fr",
@@ -932,6 +1068,12 @@ Deux modes de correction (US43, US44) :
 |---|---|---|
 | `AUTOMATIQUE` | `choix`, `ecoute`, `texte`, `prononciation` | le backend, de façon **déterministe** (US43-BE) : réponse comparée aux réponses acceptées, sans tenir compte de la casse, des accents ni de la ponctuation ; même réponse, même résultat |
 | `IA` | `redaction`, `conversation` | le service IA, via le backend (prompt de correction à créer) |
+
+Correction `AUTOMATIQUE` (US43-BE, `backend/app/services/correction_automatique.py`) : aucun appel à l'IA. `score_obtenu`
+vaut **100** si la réponse est acceptée, **0** sinon ; `statut` en découle (`REUSSI` / `A_REVOIR`). `reponse_attendue`
+n'est renvoyée que si la réponse est fausse. `phase`, `lecon_atteinte` et `reformulation` sont `null`. Le `contenu` de
+l'exercice doit contenir `reponses`, une liste non vide de chaînes ; sinon **409**, rien n'est enregistré. Le backend
+enregistre la réponse, le score et la date sur `parcours_exercice` et vide `feedback_ia`.
 
 **200** :
 
@@ -1000,21 +1142,39 @@ du feedback (leçon, phase, extraits présents dans la réponse), puis enregistr
 |---|---|
 | 409 | exercice mal configuré (`contenu` illisible, `consigne` ou `enonce` manquant) |
 | 422 | `format` différent de celui de l'exercice, réponse vide, champ inconnu |
-| 501 | autres formats : correction déterministe à venir (US43-BE) ; conversation non acceptée par cette route |
 | 502 / 503 / 504 | feedback IA hors contrat ou incohérent / IA indisponible ou langue non prise en charge / délai dépassé |
 
-Pas encore fait : l'avancement de `lecon_atteinte` quand la leçon est terminée (progression, US48) et les routes de
-lecture du parcours (`GET /parcours/en-cours`, exercices, leçon).
+Pas encore fait : les `modules` de `GET /parcours/en-cours` (modèle à décider).
 
-Le backend enregistre la réponse et `score_obtenu` (`parcours_exercice`), puis avance `lecon_atteinte` quand tous les
-exercices de la leçon atteinte ont une réponse. L'apprenant peut refaire un exercice : la dernière correction remplace
-la précédente. **502/503/504** (IA indisponible ou trop lente) : le frontend garde la réponse et propose de la renvoyer.
+Le backend enregistre la réponse et `score_obtenu` (`parcours_exercice`). L'apprenant peut refaire un exercice : la
+dernière correction remplace la précédente, et la correction automatique vide `feedback_ia`.
 
-### `POST /chatbot/message` — relais du service IA (tâche B-10)
-
-Mêmes champs que `ia-service` (`app/schemas/chatbot.py`) : `{ "message": "…", "historique": [{ "role": "assistant",
-"contenu": "…" }] }` (20 derniers tours au plus) → `{ "reponse": "…" }`. Le frontend ne garde la conversation que
-dans l'écran (aucun historique conservé, voir F-08) ; sans backend, le professeur IA est simulé et l'écran l'indique.
+> **Avancement de la leçon (US48, livré côté backend)** — règle retenue (décision produit) :
+>
+> | Rang de l'exercice dans la leçon | Poids |
+> |---|---:|
+> | 1 | 30 |
+> | 2 | 30 |
+> | 3 | 40 |
+>
+> Le poids dépend du **rang**, pas du format. **3 exercices par leçon** (QCM, réponse textuelle, écoute, prononciation,
+> conversation, rédaction). Chaque exercice est noté sur 100 ; score de leçon = Σ (score × poids / 100), arrondi à l'entier
+> le plus proche (moitié vers le haut). Seuls les rangs 1 à 3 comptent : un exercice de rang 4 ou plus n'a pas de poids.
+>
+> - Le score de leçon est recalculé **à chaque correction** d'un exercice de la leçon, dès que les rangs 1 à 3 ont un score.
+> - Stockage (`progression_lecon`, une ligne par parcours et leçon) : `last_score` (dernier score de leçon calculé),
+>   `best_score` (maximum atteint), `is_validated`. `attempt_count` est abandonné.
+> - **La leçon est validée quand `best_score` ≥ 70.** Une leçon validée le reste, même si une reprise donne un score plus bas.
+> - Seule la **leçon atteinte** peut être validée ; sa validation fait passer `lecon_atteinte` à la suivante, d'un pas.
+> - Le seuil de 50 reste celui d'un exercice « réussi » (statut) : il ne valide pas la leçon.
+>
+> **Rattachement des exercices aux leçons** : chaque exercice du catalogue porte un `numero_lecon` (NULL = non rattaché).
+> La génération rattache à la leçon de départ les exercices de cette leçon (ou sans leçon). À la validation de la leçon
+> N, l'apprenant passe à N+1 et ses exercices lui sont rattachés, du plus facile au plus difficile (le rang suit la
+> difficulté). Une leçon sans exercice ne peut pas être validée : il faut donc du contenu pour chaque leçon atteignable.
+> Le contenu de démonstration couvre les leçons 1 à 7 (anglais, A1), à relire par l'équipe pédagogique.
+>
+> La progression par leçon est exposée dans `GET /parcours/en-cours` (champ `progressions`).
 
 ### `POST /parcours/{id_parcours}/bilan` — fin de session (US158)
 
@@ -1050,3 +1210,371 @@ derniers sont transmis), chaque message de 1 à 4 000 caractères, liste non vid
 Le service IA reste sans état ; le frontend demande le bilan en parallèle de l'évaluation de la conversation, sans la
 bloquer (une panne du bilan n'empêche pas de terminer la session). Côté frontend, les champs sont convertis par
 `frontend/src/services/bilan.mapper.ts`.
+
+**502/503/504** (IA indisponible ou trop lente) : le frontend garde la réponse et propose de la renvoyer.
+
+## Chat apprenant (US67/US74) — rôle `APPRENANT`
+
+Le navigateur n'appelle jamais `ia-service` : il passe uniquement par ces routes backend authentifiées. Le backend
+borne l'historique à 20 tours, applique le quota de 20 échanges par session, appelle le service IA puis valide chaque
+réponse avant de la renvoyer. L'agent qui parle à l'apprenant est le **tuteur IA**. La langue vient du parcours en
+cours, sans sélecteur manuel : le message d'ouverture est dans cette langue, comme la synthèse vocale et la dictée.
+
+Depuis US-IA-CHAT-05, les trois tâches (dialogue, correction, traduction) sont des **appels LLM distincts** ; le
+frontend enchaîne les routes séparées ci-dessous. La traduction et l'explication françaises s'affichent hors du fil
+dans un panneau à gauche (disposition TalkPal), et non dans la bulle du tuteur.
+
+### `POST /chatbot/message`
+
+Corps : `{ "message": "…", "identifiant_session": "<uuid>", "historique": [{ "role": "assistant", "contenu": "…" }] }`.
+L'`identifiant_session` est généré par le frontend ; l'`historique` transmis reste borné à 20 tours.
+
+Réponse `200` : `{ "reponse": "…", "corrections": [{ "extrait": "…", "correction": "…", "explication": "…" }],
+"traduction": "…", "explication": "…", "quota_restant": 19, "version_prompt": "chatbot/conversation@1.2.0" }`.
+`corrections`, `traduction` et `explication` restent présents pour compatibilité mais **ne sont plus consommés par le
+frontend** : ils proviennent désormais des routes séparées. Le frontend lit `reponse` et `quota_restant`.
+
+Erreurs : `403` (pas apprenant), `404` (aucun parcours : le détail du backend est affiché tel quel, avec un accès au
+test de positionnement), `422` (langue/niveau non pris en charge), `429` (quota
+dépassé), `502`/`503`/`504` (réponse IA invalide, indisponible ou lente — le frontend propose de renvoyer).
+
+### `POST /chatbot/correction`
+
+Corps identique à `/chatbot/message` : `{ "message": "…", "identifiant_session": "<uuid>", "historique": […] }`.
+
+Réponse `200` : `{ "corrections": [{ "type": "grammaire", "extrait": "…", "correction": "…",
+"explication": "…" }], "version_prompt": "chatbot/correction@1.0.0" }`. `extrait` est le libellé historique du
+frontend ; il correspond au champ `erreur` du contrat interne de l'IA. La liste est vide si le message est correct et
+contient au plus trois éléments ; elle s'affiche en marge sans interrompre la conversation.
+
+Erreurs : `403`, `404`, `422` et `502`/`503`/`504` comme pour `/chatbot/message` (pas de quota consommé par cette route).
+
+### `POST /chatbot/traduction`
+
+Corps : `{ "identifiant_session": "<uuid>", "id_message": "<uuid>", "message": "…" }`. `id_message` est généré une
+seule fois par réponse du tuteur par le frontend ; il sert de clé de cache au sein du service IA, qui peut répondre
+sans nouvel appel LLM lors d'une demande identique.
+
+Réponse `200` : `{ "id_message": "<uuid>", "traduction": "…", "explication": "…",
+"version_prompt": "chatbot/traduction@1.0.0" }`. La dernière paire s'affiche dans le panneau latéral gauche, hors du
+fil, sans remplacer la réponse du tuteur.
+
+Erreurs : `403`, `404`, `422` (identifiant de message invalide) et `502`/`503`/`504`. Une panne de la traduction ne
+supprime pas la réponse du tuteur : le frontend continue sans panneau.
+
+### `POST /chatbot/exercice`
+
+Corps : `{ "identifiant_session": "<uuid>", "type_erreur": "grammaire" | "orthographe" | "syntaxe",
+"erreur": "…" }` ; `type_erreur` et `erreur` proviennent de la première correction affichée.
+
+Réponse `200` : `{ "id_exercice": 42, "enonce": "…", "consigne": "…", "descripteur_id": "cecrl-a1-grammaire-1",
+"niveau": "A1" }`. Le backend enregistre l'exercice en `brouillon` avec l'origine `systeme:ia_chat` et ne renvoie ni
+score ni correction. Le niveau et le descripteur sont validés côté backend avant persistance.
+
+Erreurs : `403`, `404` (aucun parcours), `422` (langue/niveau non pris en charge) et `502`/`503`/`504`.
+
+### `DELETE /chatbot/session/{identifiant_session}`
+
+Supprime l'historique et le quota de la session. Le journal anonymisé (durée, modèle, version, nombre de corrections)
+reste conservé côté backend, sans texte brut.
+
+## Ateliers et réservations
+
+> Routes du backend : `backend/app/api/routes/ateliers.py` ; côté frontend : `ENDPOINTS.ateliers` dans `endpoints.ts`.
+> **Branché**, conversions dans `src/services/atelier.mapper.ts` :
+> - administration : page `/espace/admin/ateliers`, `src/services/ateliers.service.ts` ;
+> - apprenant : pages `/espace/apprenant/ateliers` (« Mes ateliers ») et `/espace/apprenant/ateliers/reserver`
+>   (catalogue), `src/services/reservations.service.ts`. Le catalogue appelle `GET /ateliers?statut=OUVERT&a_partir_du=<maintenant>`
+>   (un atelier complet n'y figure pas) ; ses filtres de langue et de niveau viennent de `GET /diagnostic/langues`,
+>   car `GET /langues` est réservé à l'administrateur.
+> - formateur : page `/espace/formateur/ateliers` (« Mes ateliers »), `src/services/ateliers-formateur.service.ts` ;
+>   la liste est complète (sans pagination), la recherche et le filtre de statut s'appliquent donc dans le navigateur.
+>   Les inscrits viennent de `GET /ateliers/{id_atelier}/inscrits`, comme pour l'administrateur.
+> Ateliers de conversation **en présentiel** (8 à 10 places), animés par un formateur. Toutes les dates sont en UTC
+> (ISO 8601) ; le frontend les affiche et les saisit en heure d'Antananarivo (UTC+3, `src/lib/atelier.ts`) et envoie
+> la date d'un atelier avec son fuseau (`2026-12-03T16:00:00+03:00`).
+
+Règles appliquées par le backend :
+
+- l'apprenant réserve une place si son niveau atteint le niveau requis, s'il n'a pas déjà réservé cet atelier ni un
+  atelier qui le chevauche, et s'il reste une place. Pour l'instant, la réservation ne dépend **ni d'un abonnement ni
+  d'un quota** : aucun abonnement n'est imputé et les codes `ABONNEMENT_INACTIF`, `QUOTA_EPUISE`, `LANGUE_NON_INCLUSE`
+  et `HORS_PERIODE_ABONNEMENT` ne sont plus renvoyés (réservés au retour de la gestion des abonnements) ;
+- niveau de l'apprenant : niveau estimé de son dernier test de positionnement **terminé** dans la langue de
+  l'atelier ; sans test terminé, la réservation est refusée (`NIVEAU_INCONNU`, « Passez le test de positionnement. ») ;
+- la réservation est confirmée immédiatement (pas de liste d'attente) ; on peut réserver jusqu'à l'heure de début ;
+- l'apprenant annule au plus tard **24 h avant le début** (24 h pile comprises, D-AT-6) ; au-delà, refus 409
+  `DELAI_ANNULATION_DEPASSE`. La place libérée redevient aussitôt réservable (pas de liste d'attente). Quand le
+  centre annule un atelier, toutes ses réservations
+  confirmées passent `ANNULEE`. Dans les deux cas, le backend enregistre l'auteur (`annulee_par`, non exposé) et la
+  date (`date_annulation`) de l'annulation ;
+- le statut et `places_restantes` sont **calculés** à partir des réservations confirmées (US57), jamais saisis :
+  l'atelier est `COMPLET` dès que toutes les places sont prises et redevient `OUVERT` quand une place se libère
+  (annulation ou capacité augmentée). Un atelier complet refuse toute réservation (409 `ATELIER_COMPLET`, pas de
+  liste d'attente). `ANNULE` est définitif.
+
+### Erreurs métier
+
+Les refus métier ajoutent un champ `code` stable au format habituel :
+
+```json
+{ "detail": "Cet atelier est complet.", "code": "ATELIER_COMPLET" }
+```
+
+Le frontend affiche `detail` (message en français, sans détail technique) et peut adapter l'écran selon `code`.
+
+| HTTP | `code` |
+| --- | --- |
+| 404 | `ATELIER_INTROUVABLE`, `RESERVATION_INTROUVABLE` (y compris la réservation d'un autre apprenant) |
+| 409 | `ATELIER_COMPLET`, `DOUBLE_RESERVATION`, `CHEVAUCHEMENT_APPRENANT`, `CHEVAUCHEMENT_FORMATEUR`, `ATELIER_AVEC_RESERVATIONS`, `ANNULATION_IMPOSSIBLE`, `DELAI_ANNULATION_DEPASSE`, `ATELIER_NON_OUVERT` (atelier annulé), `ATELIER_PASSE` (déjà commencé ou passé) |
+| 422 | `ABONNEMENT_INACTIF`, `QUOTA_EPUISE`, `LANGUE_NON_INCLUSE`, `HORS_PERIODE_ABONNEMENT`, `NIVEAU_INSUFFISANT`, `NIVEAU_INCONNU`, `FORMATEUR_LANGUE`, `NIVEAU_HORS_REFERENTIEL`, `CAPACITE_INVALIDE`, `SALLE_OBLIGATOIRE`, `LANGUE_INCONNUE`, `FORMATEUR_INTROUVABLE` |
+
+Un rôle non autorisé reçoit **403** `{ "detail": "Droits insuffisants." }` (sans `code`) ; un champ inconnu ou mal
+formé dans le corps reçoit la **422** de validation par défaut.
+
+### Objet `Atelier`
+
+```json
+{
+  "id_atelier": 3,
+  "titre": "Small talk au quotidien",
+  "description": "Engager et relancer une conversation simple.",
+  "date_heure": "2026-12-03T13:00:00Z",
+  "fin": "2026-12-03T14:30:00Z",
+  "duree": 90,
+  "salle": "S001",
+  "statut": "OUVERT",
+  "capacite_max": 8,
+  "places_restantes": 5,
+  "langue": { "code": "en", "libelle": "Anglais" },
+  "niveau": { "code": "B1", "libelle": "Intermédiaire" },
+  "formateur": { "id_user": 12, "nom": "RANDRIA", "prenom": "Hery" }
+}
+```
+
+- `fin` = `date_heure` + `duree` minutes (calculée) ; `statut` : `OUVERT` | `COMPLET` | `ANNULE` ;
+- `niveau` est le **niveau minimal requis** ; `places_restantes` = `capacite_max` − réservations confirmées.
+
+### `GET /ateliers` — tout utilisateur connecté
+
+Paramètres facultatifs : `code_langue`, `code_niveau`, `a_partir_du` (ISO 8601), `statut`, `page`, `page_size`
+(10, 20 ou 50). **200** : `{ "items": [Atelier], "total": 6, "page": 1, "page_size": 10 }`, du plus proche au plus
+lointain.
+
+### `GET /ateliers/{id_atelier}` — tout utilisateur connecté
+
+**200** : `Atelier` avec trois champs de plus, renseignés pour un apprenant et `null` pour les autres rôles :
+
+```json
+{
+  "ma_reservation": { "id_reservation": 41, "statut": "CONFIRMEE" },
+  "reservable": false,
+  "raison_non_reservable": "DOUBLE_RESERVATION"
+}
+```
+
+`raison_non_reservable` reprend le `code` d'erreur que renverrait la réservation (`null` si `reservable` est vrai).
+
+### Objet `Reservation`
+
+```json
+{
+  "id_reservation": 41,
+  "id_atelier": 3,
+  "statut": "CONFIRMEE",
+  "date_reservation": "2026-11-26T08:15:00Z",
+  "date_annulation": null,
+  "atelier": {
+    "id_atelier": 3, "titre": "Small talk au quotidien", "date_heure": "2026-12-03T13:00:00Z",
+    "fin": "2026-12-03T14:30:00Z", "duree": 90, "salle": "S001", "statut": "OUVERT",
+    "langue": { "code": "en", "libelle": "Anglais" }, "niveau": { "code": "B1", "libelle": "Intermédiaire" },
+    "formateur": { "id_user": 12, "nom": "RANDRIA", "prenom": "Hery" }
+  }
+}
+```
+
+`statut` : `CONFIRMEE` | `ANNULEE` (`EN_ATTENTE` est réservé à une future liste d'attente). Le statut et les dates
+sont décidés par le serveur : le client ne les envoie jamais.
+
+### `POST /ateliers/{id_atelier}/reservations` — rôle `APPRENANT`
+
+Corps vide. **201** : `Reservation`. Erreurs : voir le tableau ci-dessus ; aucune réservation n'est créée en cas de refus.
+
+### `DELETE /reservations/{id_reservation}` — rôle `APPRENANT` (propriétaire)
+
+Alias conservé : `POST /reservations/{id_reservation}/annuler` (même comportement).
+
+Corps vide. **200** : `{ "reservation": Reservation, "quota_restitue": true | false | null }`.
+`quota_restitue` vaut `null` lorsqu'aucun abonnement n'est associé à la réservation. Erreurs : **404**
+`RESERVATION_INTROUVABLE` (y compris la réservation d'un autre apprenant), **409** `ANNULATION_IMPOSSIBLE` (déjà
+annulée), **409** `DELAI_ANNULATION_DEPASSE` à moins de 24 h du début, avec le `detail` exact « L'annulation n'est
+plus possible à moins de 24 h du début de l'atelier. ».
+
+### `GET /reservations/mes` — rôle `APPRENANT`
+
+Paramètres : `a_venir` (défaut `true`) et `limite` (1 à 50, défaut 20). Avec `a_venir=true` : réservations
+confirmées des ateliers à venir, **les plus proches d'abord** (`limite=1` donne le bloc « prochain atelier ») ;
+avec `a_venir=false` : toutes les réservations, les plus récentes d'abord. **200** : `[Reservation]`.
+
+Le frontend en tire deux onglets : **À venir** (`a_venir=true`) et **Historique**, c'est-à-dire les réservations de
+`a_venir=false` qui ne sont pas à venir (ateliers passés, réservations annulées).
+
+### `POST /ateliers` — rôle `ADMINISTRATEUR` (permission `workshops:manage`)
+
+```json
+{
+  "titre": "Small talk au quotidien",
+  "description": "Engager et relancer une conversation simple.",
+  "date_heure": "2026-12-03T13:00:00Z",
+  "duree": 90,
+  "capacite_max": 8,
+  "salle": "S001",
+  "id_formateur": 12,
+  "code_langue": "en",
+  "code_niveau": "B1"
+}
+```
+
+**201** : `Atelier`. Le backend vérifie : date à venir, capacité de 8 à 10, salle non vide, niveau ouvert pour la
+langue, formateur actif qui enseigne la langue et qui n'anime pas un autre atelier non annulé sur un créneau qui
+chevauche (des ateliers bout à bout ne se chevauchent pas).
+
+### `PATCH /ateliers/{id_atelier}` — rôle `ADMINISTRATEUR`
+
+Mêmes champs, tous facultatifs (un champ `null` est ignoré). **200** : `Atelier`. Un atelier qui a des inscrits
+n'accepte que `titre`, `description`, `salle` et `capacite_max` (jamais sous le nombre d'inscrits) ; sinon **409**
+`ATELIER_AVEC_RESERVATIONS`. Un atelier annulé ou commencé n'est plus modifiable.
+
+Un champ verrouillé est refusé même si sa valeur est inchangée : le frontend n'envoie donc que les champs modifiés
+(`toAtelierPayload` dans `src/lib/atelier.ts`).
+
+### `POST /ateliers/{id_atelier}/annuler` — rôle `ADMINISTRATEUR`
+
+Corps vide. **200** : `Atelier` au statut `ANNULE` ; ses réservations confirmées sont annulées et leur quota restitué.
+Rejouer l'appel ne change rien. **409** `ATELIER_PASSE` si l'atelier a déjà commencé.
+
+### `GET /formateur/ateliers` — rôle `FORMATEUR`
+
+**200** : ses seuls ateliers, avec le nombre d'inscrits :
+
+```json
+{ "a_venir": [{ "...Atelier": "...", "nombre_inscrits": 3 }], "passes": [] }
+```
+
+`a_venir` : du plus proche au plus lointain ; `passes` : du plus récent au plus ancien.
+
+### `GET /ateliers/{id_atelier}/inscrits` — formateur de l'atelier ou `ADMINISTRATEUR`
+
+**200** : apprenants dont la réservation est confirmée, triés par nom : `[{ "id_user": 7, "nom": "RAKOTO",
+"prenom": "Rova" }]`. Jamais d'e-mail ni d'autre donnée personnelle. **403** pour un autre formateur ou un apprenant.
+
+## Contenus pédagogiques du formateur (USPxx) — rôle `FORMATEUR` — **proposition, non implémentée**
+
+> Le frontend utilise aujourd'hui des données simulées (`frontend/src/lib/contenus/mock-service.ts`) derrière
+> l'interface `ContenusService` (`frontend/src/lib/contenus/service.ts`). Les routes ci-dessous en sont la traduction
+> directe ; elles ne figurent pas encore dans `frontend/src/services/endpoints.ts`. Les brancher demande une
+> implémentation HTTP de `ContenusService` (avec un `contenus.mapper.ts` pour le `snake_case`), choisie dans
+> `frontend/src/hooks/useContenus.ts`. Règles RG-GP-01 à RG-GP-10 : [`../gestion-pedagogique.md`](../gestion-pedagogique.md).
+>
+> Points à trancher avec le backend : codes de permission du formateur (voir
+> [`../fonctionnalites/09-gestion-pedagogique.md`](../fonctionnalites/09-gestion-pedagogique.md), §2) ; une activité
+> est-elle un `exercice` de la banque unique (D1, `usage = parcours`, D3) ; `framework` CECRL/HSK du niveau (D6).
+
+Le backend **revalide** toutes les règles (le frontend les applique aussi, mais ne fait pas foi). Les
+identifiants sont des chaînes côté frontend : un entier sérialisé convient.
+
+### Champs communs
+
+`statut` : `BROUILLON` | `PUBLIE` | `ARCHIVE` (Brouillon → Publié → Archivé, sans retour en arrière ; `ARCHIVE`
+seulement par la route `/archiver`). Traçabilité (RG-GP-10), posée par le backend à partir du JWT :
+
+```json
+{ "cree_par": "Hery RANDRIA", "cree_le": "2026-11-24T10:00:00Z", "modifie_par": "Hery RANDRIA", "modifie_le": "2026-11-24T10:00:00Z" }
+```
+
+### `GET /contenus/langues`
+
+Toutes les langues, avec leurs niveaux ouverts et leurs compteurs (toutes les entités, archivées comprises).
+
+```json
+[
+  {
+    "code": "zh",
+    "libelle": "Mandarin",
+    "niveaux": [{ "id_niveau": 7, "code": "HSK 1", "referentiel": "HSK" }],
+    "compteurs": { "modules": 1, "lecons": 8, "activites": 48, "parcours": 1 }
+  }
+]
+```
+
+Une langue sans niveau (`niveaux: []`) reste listée : le frontend y interdit toute création.
+
+### Listes : `GET /contenus/{code}/modules`, `/lecons`, `/activites`, `/parcours`
+
+| Paramètre | Rôle |
+| --- | --- |
+| `search` | Titre (consigne pour une activité), insensible à la casse et aux accents |
+| `statut` | Filtre par statut |
+| `id_lecon` | `/activites` seulement : activités d'une leçon |
+
+**200** : tableau complet, non paginé (tri : `ordre` pour modules et leçons ; ordre de la leçon puis type pour les
+activités ; titre pour les parcours). **404** langue inconnue.
+
+### Objets
+
+Chaque objet porte aussi les quatre champs de traçabilité ci-dessus.
+
+```json
+// Module
+{ "id": "12", "code_langue": "en", "titre": "Module 1", "ordre": 1, "statut": "PUBLIE" }
+
+// Leçon (phase Assimil calculée par le frontend : passive de 1 à 49, active à partir de 50)
+{ "id": "40", "code_langue": "en", "id_module": "12", "id_niveau": 1, "titre": "Leçon 1", "ordre": 1,
+  "description": "", "statut": "PUBLIE" }
+
+// Activité ; caracteres, pinyin, tons_attendus : langue zh seulement (chaînes vides sinon)
+{ "id": "301", "code_langue": "zh", "id_lecon": "41", "type": "QCM", "competence": "LECTURE", "difficulte": 2,
+  "consigne": "…", "contenu": "…", "critere_correction": "", "emplacement_media": "", "caracteres": "", "pinyin": "",
+  "tons_attendus": "", "statut": "BROUILLON" }
+
+// Parcours : éléments ordonnés
+{ "id": "7", "code_langue": "en", "titre": "Parcours A1", "id_niveau_cible": 1, "statut": "PUBLIE",
+  "elements": [{ "type": "lecon", "id": "40" }, { "type": "activite", "id": "301" }] }
+```
+
+- `type` d'activité (D5) : `QCM`, `ASSOCIATION`, `TEXTE_A_TROUS`, `VRAI_FAUX_NON_MENTIONNE`, `REMISE_EN_ORDRE`,
+  `PRODUCTION_LIBRE`. `competence` : `LECTURE`, `ECOUTE`, `ECRITURE`, `ORAL`. `difficulte` : 1 à 5.
+- `emplacement_media` : texte décrivant l'emplacement attendu d'un fichier audio ou image (aucun téléversement ; D7).
+
+### `GET /contenus/{modules|lecons|activites|parcours}/{id}`
+
+**200** : l'objet. **404** inconnu.
+
+### `POST /contenus/{code}/{modules|lecons|activites|parcours}`
+
+Corps : l'objet sans `id`, `code_langue` ni traçabilité. **201** : l'objet créé.
+
+### `PATCH /contenus/{modules|lecons|activites|parcours}/{id}`
+
+Champs modifiés seulement ; `elements` d'un parcours remplace toute la liste. **200** : l'objet à jour.
+**409** si l'élément est archivé (il ne se modifie plus).
+
+### `POST /contenus/{modules|lecons|activites|parcours}/{id}/archiver`
+
+**204**. **409** déjà archivé.
+
+### `DELETE /contenus/{modules|lecons|activites|parcours}/{id}`
+
+**204**. **409** si l'élément est utilisé (RG-GP-08) : leçon ou activité présente dans un parcours, module qui
+contient des leçons, leçon qui contient des activités.
+
+### Erreurs de règles (création, modification)
+
+| Code | Cas |
+| --- | --- |
+| **409** | Numéro d'ordre déjà utilisé dans la langue (RG-GP-01) |
+| **422** | Niveau hors de la langue (RG-GP-02) ; leçon publiée sans activité publiée (RG-GP-03) ; production libre sans critère (RG-GP-04) ; parcours vide (RG-GP-05) ; élément archivé ajouté (RG-GP-06) ; parcours publié avec un élément non publié (RG-GP-07) ; transition de statut interdite ; langue sans niveau |
+
+Pour afficher l'erreur sous le bon champ, le frontend attend `detail` en texte et, si possible, `champs` :
+`{ "detail": "Le formulaire contient des erreurs.", "champs": { "ordre": "Le numéro 1 est déjà utilisé…" } }`
+(noms de champs en `snake_case`, convertis par le mapper).

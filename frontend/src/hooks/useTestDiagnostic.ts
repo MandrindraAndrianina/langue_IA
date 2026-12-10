@@ -88,7 +88,7 @@ export function useTestDiagnostic() {
 
   /* Démarrage */
 
-  const choisirLangue = (langue: string) => {
+  const choisirLangue = (langue: string | null) => {
     reinitialiserRequetes();
     dispatch({ type: "choisirLangue", langue });
   };
@@ -147,6 +147,31 @@ export function useTestDiagnostic() {
     if (saisie) envoyer(saisie);
   };
 
+  /** Temps imparti écoulé : l'exercice est compté faux, on passe automatiquement au suivant. */
+  const expirerQuestion = () => {
+    const { sessionId, courante, questionsRestantes } = etat;
+    if (!sessionId || !courante || etat.phase !== "question" || reponse.isPending) return;
+    reponse.mutate(
+      {
+        idSession: sessionId,
+        idQuestion: courante.id,
+        reponse: { type: "sans_reponse" },
+        progression: {
+          questionSuivante: questionsRestantes[0] ?? null,
+          numeroQuestion: etat.numeroQuestion,
+          totalQuestions: etat.totalQuestions,
+        },
+      },
+      {
+        onSuccess: (retour) => {
+          dispatch({ type: "repondre", choix: null, retour });
+          if (retour.questionSuivante || retour.resultat) dispatch({ type: "suivante" });
+          else terminer();
+        },
+      },
+    );
+  };
+
   /*
    * Fin du test : le backend calcule le score, lance l'analyse IA best-effort et répond directement avec le résultat.
    */
@@ -161,6 +186,41 @@ export function useTestDiagnostic() {
         afficherResultat();
       },
     });
+  };
+
+  /**
+   * Démo uniquement : l'apprenant abandonne l'exercice (0 point, aucune correction dévoilée) et on enchaîne
+   * immédiatement. Le backend ne gère pas cette variante : le bouton n'est exposé qu'en mode API simulée.
+   */
+  const passer = () => {
+    const { sessionId, courante, questionsRestantes } = etat;
+    if (!sessionId || !courante || etat.phase !== "question" || reponse.isPending) return;
+    reponse.reset();
+    reponse.mutate(
+      {
+        idSession: sessionId,
+        idQuestion: courante.id,
+        reponse: { type: "automatique" },
+        progression: {
+          questionSuivante: questionsRestantes[0] ?? null,
+          numeroQuestion: etat.numeroQuestion,
+          totalQuestions: etat.totalQuestions,
+        },
+      },
+      {
+        onSuccess: (retour) => {
+          dispatch({ type: "repondre", choix: null, retour });
+          if (retour.resultat) {
+            dispatch({ type: "suivante" });
+            afficherResultat();
+          } else if (retour.questionSuivante) {
+            dispatch({ type: "suivante" });
+          } else {
+            terminer();
+          }
+        },
+      },
+    );
   };
 
   const suivante = () => {
@@ -235,6 +295,8 @@ export function useTestDiagnostic() {
     repondreTexte,
     repondreAudio,
     reessayerReponse,
+    expirerQuestion,
+    passer,
     suivante,
     /** Termine le test maintenant (temps écoulé, ou nouvel essai après une erreur de calcul). */
     terminer,

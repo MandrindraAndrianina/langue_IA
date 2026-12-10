@@ -1,4 +1,4 @@
-"""Langues et niveaux (rôle ADMINISTRATEUR), avec l'association LangueNiveau."""
+"""Langues et niveaux (rôle ADMINISTRATEUR), avec l'association LangueNiveau et les certifications des langues."""
 
 from collections.abc import Sequence
 from typing import Annotated
@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import DbSession, Pagination, permission_requise
-from app.models import Langue, Niveau, Utilisateur
+from app.models import Certification, Langue, Niveau, Utilisateur
 from app.schemas.pedagogie import LangueAvecNiveauxOut, LangueCreate, LangueUpdate, NiveauIn, NiveauOut, PageLangues
 from app.services.recherche import contient
 
@@ -24,6 +24,15 @@ def _niveaux(db: Session, ids: list[int]) -> list[Niveau]:
     if len(niveaux) != len(ids_uniques):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Niveau inconnu.")
     return list(niveaux)
+
+
+def _remplacer_certifications(langue: Langue, libelles: list[str]) -> None:
+    """Remplace la liste : un libellé déjà présent (sans tenir compte de la casse) garde sa ligne et son identifiant,
+    les autres sont créés, les absents sont supprimés (delete-orphan). `libelles` est déjà dédoublonné."""
+    actuelles = {certification.libelle.casefold(): certification for certification in langue.certifications}
+    langue.certifications = [
+        actuelles.get(libelle.casefold()) or Certification(libelle=libelle) for libelle in libelles
+    ]
 
 
 def _code_langue_libre(db: Session, code: str, id_langue: int | None = None) -> None:
@@ -64,9 +73,15 @@ def lister_langues(
 @router.post("/langues", response_model=LangueAvecNiveauxOut, status_code=status.HTTP_201_CREATED)
 def creer_langue(donnees: LangueCreate, db: DbSession, _admin: GestionPedagogie) -> Langue:
     _code_langue_libre(db, donnees.code)
-    langue = Langue(code=donnees.code, libelle=donnees.libelle, niveaux=_niveaux(db, donnees.id_niveaux))
+    langue = Langue(
+        code=donnees.code,
+        libelle=donnees.libelle,
+        niveaux=_niveaux(db, donnees.id_niveaux),
+        certifications=[Certification(libelle=libelle) for libelle in donnees.certifications],
+    )
     db.add(langue)
     db.commit()
+    db.refresh(langue)
     return langue
 
 
@@ -83,7 +98,10 @@ def modifier_langue(id_langue: int, donnees: LangueUpdate, db: DbSession, _admin
     if donnees.id_niveaux is not None:
         # Remplace toute la liste : les lignes LangueNiveau sont ajoutées ou supprimées
         langue.niveaux = _niveaux(db, donnees.id_niveaux)
+    if donnees.certifications is not None:
+        _remplacer_certifications(langue, donnees.certifications)
     db.commit()
+    db.refresh(langue)
     return langue
 
 

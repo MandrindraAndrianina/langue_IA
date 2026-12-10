@@ -9,7 +9,7 @@ const VALIDE: FormateurFormValues = {
   telephone: "",
   typeContrat: "CDI",
   certifications: "",
-  idLangues: [1],
+  idLangue: 1,
 };
 
 describe("validateFormateur", () => {
@@ -17,13 +17,13 @@ describe("validateFormateur", () => {
     expect(validateFormateur(VALIDE)).toEqual({});
   });
 
-  it("exige identité, contrat et au moins une langue", () => {
-    expect(validateFormateur({ ...VALIDE, prenom: "", nom: "", email: "", typeContrat: "", idLangues: [] })).toEqual({
+  it("exige identité, contrat et la langue enseignée", () => {
+    expect(validateFormateur({ ...VALIDE, prenom: "", nom: "", email: "", typeContrat: "", idLangue: null })).toEqual({
       prenom: "Le prénom est requis.",
       nom: "Le nom est requis.",
       email: "L'adresse e-mail est requise.",
       typeContrat: "Choisissez le type de contrat.",
-      idLangues: "Choisissez au moins une langue enseignée.",
+      idLangue: "Choisissez la langue enseignée.",
     });
   });
 

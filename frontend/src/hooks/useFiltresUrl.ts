@@ -1,6 +1,6 @@
 "use client";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { TAILLES_PAGE } from "@/lib/pagination";
 
 /** Critères communs à toutes les listes paginées. */
@@ -10,6 +10,9 @@ export interface FiltresListe {
   page: number;
   taille: number;
 }
+
+/** Critère libre : valeur non vide et courte (au plus 20 caractères). */
+const estValeurLibre = (valeur: string | null): valeur is string => Boolean(valeur && valeur.length <= 20);
 
 /** Lit un entier positif dans l'URL, sinon la valeur par défaut. */
 function entier(value: string | null, defaut: number): number {
@@ -23,9 +26,10 @@ function entier(value: string | null, defaut: number): number {
  * d'historique par frappe.
  *
  * `criteres` : critères à choix fermé (ex. { role: ["APPRENANT", …] }), null quand absents ou inconnus.
+ * Une liste `null` accepte toute valeur courte (ex. un code de langue géré par l'administrateur : { langue: null }).
  * Il doit être une constante (définie hors du composant).
  */
-export function useFiltresUrl<C extends string>(criteres: Record<C, readonly string[]>) {
+export function useFiltresUrl<C extends string>(criteres: Record<C, readonly string[] | null>) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -35,9 +39,10 @@ export function useFiltresUrl<C extends string>(criteres: Record<C, readonly str
   const filtres = useMemo(() => {
     const taille = entier(params.get("taille"), TAILLES_PAGE[0]);
     const choix = Object.fromEntries(
-      Object.entries<readonly string[]>(criteres).map(([cle, valeurs]) => {
+      Object.entries<readonly string[] | null>(criteres).map(([cle, valeurs]) => {
         const valeur = params.get(cle);
-        return [cle, valeur !== null && valeurs.includes(valeur) ? valeur : null];
+        const acceptee = valeurs === null ? estValeurLibre(valeur) : valeur !== null && valeurs.includes(valeur);
+        return [cle, acceptee ? valeur : null];
       }),
     ) as Record<C, string | null>;
     return {
@@ -48,10 +53,16 @@ export function useFiltresUrl<C extends string>(criteres: Record<C, readonly str
     } as Filtres;
   }, [params, criteres]);
 
+  const filtresRef = useRef(filtres);
+  useEffect(() => {
+    filtresRef.current = filtres;
+  }, [filtres]);
+
   /** Changer un critère de recherche ramène à la première page. */
   const setFiltres = useCallback(
     (changes: Partial<Filtres>) => {
-      const next: Filtres = { ...filtres, page: 1, ...changes };
+      const next: Filtres = { ...filtresRef.current, page: 1, ...changes };
+      filtresRef.current = next;
       const query = new URLSearchParams();
       if (next.recherche) query.set("recherche", next.recherche);
       for (const cle of Object.keys(criteres) as C[]) {
@@ -62,7 +73,7 @@ export function useFiltresUrl<C extends string>(criteres: Record<C, readonly str
       const search = query.toString();
       router.replace(search ? `${pathname}?${search}` : pathname, { scroll: false });
     },
-    [filtres, criteres, pathname, router],
+    [criteres, pathname, router],
   );
 
   return { filtres, setFiltres };

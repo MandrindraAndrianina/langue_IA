@@ -118,6 +118,11 @@ conteneur qui ne démarre pas qu'un service qui échoue à la première requête
 | `LLM_MAX_RETRIES` | `1` | 0 à 3 reprises |
 | `LLM_REPRISE_DELAI_S` / `_MAX_S` | `0.5` / `4` | backoff entre deux tentatives |
 | `LLM_BUDGET_TOTAL_S` | `30` | budget d'un appel, reprises comprises |
+| `TTS_FOURNISSEUR` | `desactive` | synthèse vocale (US163/US164) : `desactive` ou `google` |
+| `TTS_CLE` | vide | clé du fournisseur de synthèse |
+| `TTS_TIMEOUT_MS` | `8000` | délai d'un appel de synthèse (ms, provisoire) |
+| `TTS_LONGUEUR_MAX` | `500` | texte lu, 500 caractères au plus (D-TTS-3) |
+| `TTS_VOIX` | vide | voix fixe facultative ; vide = dérivée de la langue |
 | `RAG_CORPUS_ACTIF` | `false` | active le corpus CECRL |
 | `RAG_CORPUS_CHEMIN` | `/app/corpus/cecrl` | dossier des descripteurs |
 | `RAG_CORPUS_VERIFIER_EMPREINTE` | `true` | vérifie le manifeste SHA-256 |
@@ -136,6 +141,11 @@ d'exécution.
 - `LLM_BUDGET_TOTAL_S < LLM_TIMEOUT`.
 
 Le message d'erreur ne cite **jamais la valeur refusée** (elle peut être une clé). Il est donc journalisable.
+
+`ConfigTTS` (US163) suit la même règle : `TTS_FOURNISSEUR=desactive` est le défaut et n'exige aucune clé ; une
+valeur de fournisseur inconnue, un `TTS_LONGUEUR_MAX` supérieur à 500 ou `TTS_FOURNISSEUR=google` sans `TTS_CLE`
+empêche le démarrage. Le socle est détaillé dans [`docs/ia/US163-socle-tts.md`](../ia/US163-socle-tts.md) et
+l'adaptateur dans [`docs/ia/US164-adaptateur-google-tts.md`](../ia/US164-adaptateur-google-tts.md).
 
 ---
 
@@ -359,7 +369,7 @@ def preuve_directe(domaine: str, preuve: PreuveReponse) -> bool:
     if domaine == "expression_ecrite":
         return preuve.competence == "ecrit" and preuve.type_reponse == "texte"
     if domaine == "expression_orale":
-        return preuve.competence == "oral" and preuve.type_reponse == "audio"
+        return preuve.competence == "oral" and preuve.type_reponse in ("texte", "audio")
     if domaine == "comprehension_ecrite":
         return preuve.competence == "lecture" and production
     if domaine == "comprehension_orale":
@@ -368,8 +378,8 @@ def preuve_directe(domaine: str, preuve: PreuveReponse) -> bool:
 ```
 
 **Une réponse à choix ne prouve jamais une compréhension** : le service ne reçoit pas le corrigé, il ne sait
-donc pas si elle est juste. Résultat concret avec les données actuelles : le seed ne contient que des QCM, donc
-`points_faibles` revient presque toujours **vide**. Ce n'est pas un bug, c'est une conséquence du contrat.
+donc pas si elle est juste. La banque de démonstration inclut désormais dictées et réponses orales transcrites ;
+seule la transcription texte, et non l'audio ni la prononciation, est transmise au service.
 
 ---
 
@@ -668,7 +678,7 @@ docker compose logs ia-service | Select-String "Corpus|LLM|démarrage"
 | Limite | Effet concret |
 | --- | --- |
 | `factice` par défaut | démonstration = résultat partiel |
-| QCM seuls dans le seed | `points_faibles` presque toujours vide |
+| Réponses libres du seed | seules les transcriptions et réponses écrites sont exploitables comme preuves |
 | `retryable` ignoré par le backend | pas de reprise automatique |
 | Port 8001 publié sans auth | n'importe qui sur l'hôte peut appeler le LLM (et consommer la clé) |
 | Pas de quota | un appel en boucle peut coûter cher |

@@ -9,7 +9,7 @@ import PasswordInput from "@/components/ui/PasswordInput";
 import { useLogin } from "@/hooks/useAuth";
 import { useForm } from "@/hooks/useForm";
 import { ApiError, HTTP_STATUS, getErrorMessage } from "@/lib/api-client";
-import { API_MOCK } from "@/lib/env";
+import { AUTH_MOCK } from "@/lib/env";
 import { ROUTES } from "@/lib/routes";
 import { formatEmail, normaliserEmail } from "@/lib/saisie";
 import { validateLogin } from "@/lib/validation/auth";
@@ -29,14 +29,16 @@ const toCredentials = (v: LoginFormValues): LoginFormValues => ({ ...v, email: n
 
 interface LoginFormProps {
   passwordReset?: boolean;
+  sessionExpiree?: boolean;
 }
 
-export default function LoginForm({ passwordReset = false }: LoginFormProps) {
+export default function LoginForm({ passwordReset = false, sessionExpiree = false }: LoginFormProps) {
   const login = useLogin();
   const form = useForm({
     initialValues: INITIAL_VALUES,
     validate: validateLogin,
     onSubmit: (v) => login.mutate(toCredentials(v)),
+    submitting: login.isPending,
   });
   const { values, errors, handleSubmit } = form;
 
@@ -56,6 +58,11 @@ export default function LoginForm({ passwordReset = false }: LoginFormProps) {
 
   return (
     <form onSubmit={handleSubmit} noValidate>
+      {sessionExpiree && (
+        <Alert variant="error" className="mb-4">
+          Votre session a expiré ou votre compte a été suspendu. Reconnectez-vous pour continuer.
+        </Alert>
+      )}
       <AuthHeading title="Bon retour parmi nous" subtitle="Connectez-vous pour reprendre votre apprentissage." />
 
       {passwordReset && !login.isError && (
@@ -119,7 +126,7 @@ export default function LoginForm({ passwordReset = false }: LoginFormProps) {
         </Link>
       </p>
 
-      {API_MOCK && <ComptesDemo onChoisir={choisirCompteDemo} />}
+      {AUTH_MOCK && <ComptesDemo onChoisir={choisirCompteDemo} />}
     </form>
   );
 }

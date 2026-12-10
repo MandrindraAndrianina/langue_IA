@@ -32,7 +32,7 @@ Au terme d'une session de conversation, produire un bilan exploitable par le for
   (`app/api/routes/parcours.py`, `app/services/bilan_session.py`).
 - Table `bilan_session` + migration `20261209_us158_bilan_session.py` : apprenant, parcours (facultatif, `SET NULL`),
   langue/niveau dénormalisés, `erreurs` JSONB, date ; index sur apprenant, parcours, langue et date.
-- `GET /formateurs/bilans` (rôle formateur) : jusqu'à 100 bilans récents des **langues enseignées** par le formateur
+- `GET /formateurs/bilans` (rôle formateur) : jusqu'à 100 bilans récents de la **langue enseignée** par le formateur
   connecté, enrichis du nom de l'apprenant (`app/api/routes/formateurs.py`).
 - Contrat backend ↔ IA (`app/schemas/ia.py`, `app/services/ia.py`) : enveloppe stricte, trois erreurs au plus,
   aucune donnée identifiante transmise.
@@ -68,7 +68,7 @@ une fois le fichier mis de côté, comme dans le conteneur CI.
   correcte.
 - **Bilan rattaché au parcours et à la langue/niveau** : la langue et le niveau sont dénormalisés pour que le
   formateur voie le bilan même si le parcours est supprimé.
-- **Périmètre formateur = langues enseignées** : aucune relation formateur ↔ apprenant n'existe en base ; filtrer par
+- **Périmètre formateur = langue enseignée** : aucune relation formateur ↔ apprenant n'existe en base ; filtrer par
   langue évite d'exposer les bilans d'autres langues.
 - **Bilan non bloquant** : une panne du service IA n'empêche pas de terminer la session ; le bilan n'est alors pas
   enregistré et l'apprenant n'est pas interrompu.
@@ -91,7 +91,7 @@ une fois le fichier mis de côté, comme dans le conteneur CI.
 |---|---|
 | La fin d'une session de conversation n'envoyait rien au service IA. | « Terminer et évaluer la conversation » demande aussi le bilan, en parallèle de l'évaluation. |
 | Aucune table de bilan. | Table `bilan_session` (0 à 3 erreurs, langue et niveau, parcours facultatif). |
-| Page formateur « Synthèse des erreurs » : uniquement la synthèse simulée de la classe. | La même page ajoute la section **« Bilan réel des sessions »** : apprenant, langue, niveau, date, erreurs, exemples et conseils, pour les langues enseignées. |
+| Page formateur « Synthèse des erreurs » : uniquement la synthèse simulée de la classe. | La même page ajoute la section **« Bilan réel des sessions »** : apprenant, langue, niveau, date, erreurs, exemples et conseils, pour la langue enseignée. |
 
 La route IA `POST /bilan/session` et la route backend `POST /api/v1/parcours/{id}/bilan` ne se voient pas directement
 dans l'interface : le seul écran qui change est celui du formateur.

@@ -4,7 +4,7 @@ import { choisirScenarioParcoursMock } from "@/mocks/parcours-personnalise.mock"
 import { afficher as afficherAvecClient } from "@/test/rendu-avec-query";
 
 jest.mock("@/mocks/delay", () => ({ delay: () => Promise.resolve() }));
-// Les composants lisent les données simulées, comme avec NEXT_PUBLIC_API_MOCK=true
+// Les composants lisent les données simulées, comme avec NEXT_PUBLIC_MODE=demo
 jest.mock("@/services/parcours-personnalise.service", () => {
   const actuel = jest.requireActual("@/services/parcours-personnalise.service");
   return { ...actuel, parcoursPersonnaliseService: actuel.mockParcoursPersonnaliseService };
@@ -120,5 +120,21 @@ describe("Exercices du parcours (US42)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Le chargement des exercices n'est pas disponible pour le moment.");
     expect(screen.getByText("Leçon 23", { selector: "p" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Tous les exercices du parcours" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Recommandations pédagogiques (REC-03)", () => {
+  it("affiche les recommandations seulement après une demande explicite", async () => {
+    afficher();
+    expect(await screen.findByRole("heading", { name: "Mes recommandations" })).toBeInTheDocument();
+    expect(screen.getByText("Aucune recommandation pour le moment.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Afficher mes recommandations" }));
+
+    expect(await screen.findByRole("list", { name: "Actions recommandées" })).toHaveTextContent(
+      "Grammaire · Grammaire",
+    );
+    expect(screen.getByText(/Refaire un exercice sur le passé composé/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Actualiser les recommandations" })).toBeInTheDocument();
   });
 });

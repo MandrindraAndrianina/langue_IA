@@ -6,7 +6,7 @@ import LangueFlag from "./LangueFlag";
 
 export type ActionLangue = "modifier" | "supprimer";
 
-const COLONNES = ["Langue", "Code", "Niveaux"];
+const COLONNES = ["Langue", "Code", "Niveaux", "Certifications"];
 
 interface LanguesTableProps {
   langues: LangueAvecNiveaux[];
@@ -16,7 +16,7 @@ interface LanguesTableProps {
 export default function LanguesTable({ langues, onAction }: LanguesTableProps) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[44rem] text-left">
+      <table className="w-full min-w-[54rem] text-left">
         <thead>
           <tr className="border-b border-border">
             {COLONNES.map((c) => (
@@ -50,6 +50,13 @@ export default function LanguesTable({ langues, onAction }: LanguesTableProps) {
                       </li>
                     ))}
                   </ul>
+                )}
+              </td>
+              <td className="px-5 py-4">
+                {l.certifications.length === 0 ? (
+                  <span className="text-content-secondary">À renseigner</span>
+                ) : (
+                  <span className="text-content">{l.certifications.map((c) => c.libelle).join(", ")}</span>
                 )}
               </td>
               <td className="px-5 py-4">

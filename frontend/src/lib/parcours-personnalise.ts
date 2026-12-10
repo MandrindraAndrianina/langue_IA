@@ -1,5 +1,6 @@
 import { ApiError } from "@/lib/api-client";
 import type {
+  DomaineFaiblesse,
   ExerciceParcours,
   ModuleParcours,
   PhaseParcours,
@@ -46,6 +47,16 @@ export const TYPE_EXERCICE_LABELS: Record<TypeExercice, string> = {
   COMPREHENSION: "Compréhension",
   ECOUTE: "Écoute",
   ORAL: "Oral",
+};
+
+/** Libellés des domaines faibles du diagnostic, affichés dans les recommandations pédagogiques. */
+export const DOMAINE_FAIBLESSE_LABELS: Record<DomaineFaiblesse, string> = {
+  grammaire: "Grammaire",
+  vocabulaire: "Vocabulaire",
+  comprehension_ecrite: "Compréhension écrite",
+  comprehension_orale: "Compréhension orale",
+  expression_ecrite: "Expression écrite",
+  expression_orale: "Expression orale",
 };
 
 export const STATUT_ETAPE_LABELS: Record<StatutEtape, string> = {
@@ -121,7 +132,8 @@ export function messageErreurParcours(error: unknown, quoi: string): string {
     if (error.status === 0) return "Le serveur est injoignable : vérifiez votre connexion, puis réessayez.";
     if (error.status === 401) return "Votre session a expiré. Reconnectez-vous.";
     if (error.status === 403) return error.detail ?? "Ce contenu n'est pas encore disponible.";
-    if (error.status === 404) return "Ce contenu n'existe pas.";
+    if (error.status === 404) return error.detail ?? "Ce contenu n'existe pas.";
+    if (error.status === 429) return "Le quota de messages est atteint pour cette session. Commencez une nouvelle conversation.";
     // FE-D6 : le professeur IA est indisponible (503) ou trop lent (504), messages distincts sans détail technique
     if (error.status === 503) return `${quoi} n'est pas disponible pour le moment. Réessayez dans un instant.`;
     if (error.status === 504) return `${quoi} prend plus de temps que prévu. Réessayez dans un instant.`;

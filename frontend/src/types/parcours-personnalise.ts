@@ -20,6 +20,37 @@ export type StatutExercice = "A_FAIRE" | "REUSSI" | "A_REVOIR";
 /** Avancement d'un module ou d'une leçon, déduit de la leçon atteinte et des exercices. */
 export type StatutEtape = "TERMINE" | "EN_COURS" | "A_VENIR";
 
+/** Domaines faibles reconnus par l'agent Recommandation (aucun type d'exercice pour `expression_ecrite`). */
+export type DomaineFaiblesse =
+  | "grammaire"
+  | "vocabulaire"
+  | "comprehension_ecrite"
+  | "comprehension_orale"
+  | "expression_ecrite"
+  | "expression_orale";
+
+/** Statut public d'une recommandation : PARTIEL = IA indisponible ou réponse inexploitable, liste vide. */
+export type StatutRecommandation = "COMPLET" | "PARTIEL";
+
+/** Action de remédiation proposée par l'IA puis revalidée par le backend. */
+export interface RecommandationAction {
+  domaine: DomaineFaiblesse;
+  typeExercice: TypeExercice;
+  action: string;
+  justification: string;
+  priorite: number;
+}
+
+export interface RecommandationParcours {
+  statut: StatutRecommandation;
+  codeLangue: string;
+  referentiel: "CECRL" | "HSK";
+  niveauCible: string;
+  recommandations: RecommandationAction[];
+  resume: string;
+  confiance: number;
+}
+
 /** Module : regroupement de leçons consécutives, sous un thème (pas encore de table côté backend). */
 export interface ModuleParcours {
   numero: number;
@@ -47,6 +78,8 @@ export interface ParcoursPersonnalise {
   /** En phase active, une leçon sur sept est une révision. */
   estLeconDeRevision: boolean;
   modules: ModuleParcours[];
+  /** Dernière recommandation calculée, présente dans GET /parcours/en-cours après une demande explicite. */
+  recommandation: RecommandationParcours | null;
 }
 
 export interface ExerciceParcours {
@@ -70,7 +103,7 @@ export interface ExerciceParcours {
  * - redaction : réponse libre de quelques phrases, corrigée par l'IA ;
  * - ecoute : extrait audio (fichier ou texte lu par le navigateur) puis question à choix ;
  * - prononciation : phrase à dire à voix haute, reconnue par la reconnaissance vocale ;
- * - conversation : échange avec le professeur IA (chatbot), à l'écrit ou à la voix.
+ * - conversation : échange avec le tuteur IA (chatbot), à l'écrit ou à la voix.
  */
 export type ContenuExercice =
   | { format: "choix"; consigne: string; enonce: string; choix: string[] }
@@ -132,8 +165,54 @@ export interface CorrectionExercice {
   reformulation: string | null;
 }
 
-/** Tour de parole du chatbot ; mêmes rôles que le service IA (ia-service/app/schemas/chatbot.py). */
+/** Tour de parole du chatbot ; mêmes rôles que le contrat backend. */
 export interface MessageChatbot {
   role: "apprenant" | "assistant";
   contenu: string;
 }
+
+/** Correction en marge renvoyée par l'agent Chatbot (US74). */
+export interface CorrectionChatbot {
+  /** Type transmis par l'agent séparé ; absent des anciennes réponses groupées. */
+  type?: "grammaire" | "orthographe" | "syntaxe";
+  extrait: string;
+  correction: string;
+  explication: string;
+}
+
+/** Réponse du tuteur IA. Les champs groupés restent tolérés mais ne sont plus la source de l'affichage (PR 5). */
+export interface ReponseChatbot {
+  reponse: string;
+  corrections: CorrectionChatbot[];
+  /** Traduction française de l'expression utile de la réponse (une par réponse). */
+  traduction: string;
+  /** Explication française du sens et de l'usage de cette expression (une par réponse). */
+  explication: string;
+  quotaRestant: number | null;
+  versionPrompt: string | null;
+}
+
+/** Résultat de `POST /chatbot/correction` : tâche LLM distincte de la réponse du tuteur. */
+export interface CorrectionSepareeChatbot {
+  corrections: CorrectionChatbot[];
+  versionPrompt: string | null;
+}
+
+/** Résultat de `POST /chatbot/traduction` : `idMessage` identifie la réponse mise en cache côté IA. */
+export interface TraductionSepareeChatbot {
+  idMessage: string;
+  traduction: string;
+  explication: string;
+  versionPrompt: string | null;
+}
+
+/** Résultat de `POST /chatbot/exercice` : exercice ciblé enregistré en brouillon par le backend. */
+export interface ExerciceCibleChatbot {
+  idExercice: number;
+  enonce: string;
+  consigne: string;
+  descripteurId: string;
+  niveau: string;
+}
+
+export type TypeErreurChatbot = "grammaire" | "orthographe" | "syntaxe";

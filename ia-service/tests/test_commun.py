@@ -254,4 +254,7 @@ def test_codes_rejouables_attendus() -> None:
         CodeErreur.LLM_LIMITE_REQUETES,
         CodeErreur.LLM_REPONSE_INVALIDE,
         CodeErreur.CORPUS_INDISPONIBLE,
+        CodeErreur.TTS_INDISPONIBLE,
+        CodeErreur.TTS_TIMEOUT,
+        CodeErreur.TTS_REPONSE_INVALIDE,
     }

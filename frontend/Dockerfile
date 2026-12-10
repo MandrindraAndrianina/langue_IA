@@ -21,9 +21,12 @@ CMD ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
 FROM base AS build
 # Les variables NEXT_PUBLIC_* sont intégrées au JavaScript au moment du build : à passer en argument
 ARG NEXT_PUBLIC_API_URL=http://localhost:8000
-ARG NEXT_PUBLIC_API_MOCK=false
+# Deux presets seulement : "reel" (backend partout) ou "demo" (mocks + IA réelle).
+ARG NEXT_PUBLIC_MODE=reel
+ARG NEXT_PUBLIC_PARCOURS_MOCK_SCENARIO=passif
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
-    NEXT_PUBLIC_API_MOCK=$NEXT_PUBLIC_API_MOCK
+    NEXT_PUBLIC_MODE=$NEXT_PUBLIC_MODE \
+    NEXT_PUBLIC_PARCOURS_MOCK_SCENARIO=$NEXT_PUBLIC_PARCOURS_MOCK_SCENARIO
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build

@@ -15,9 +15,14 @@ interface PageDto<T> {
   page_size: number;
 }
 
-/** Seuls les champs fournis sont envoyés ; les niveaux partent sous forme d'identifiants (id_niveaux). */
-const toBody = ({ code, libelle, idNiveaux }: LanguePayload) =>
-  Object.fromEntries(Object.entries({ code, libelle, id_niveaux: idNiveaux }).filter(([, v]) => v !== undefined));
+/**
+ * Seuls les champs fournis sont envoyés ; les niveaux partent sous forme d'identifiants (id_niveaux),
+ * les certifications sous forme de libellés.
+ */
+const toBody = ({ code, libelle, idNiveaux, certifications }: LanguePayload) =>
+  Object.fromEntries(
+    Object.entries({ code, libelle, id_niveaux: idNiveaux, certifications }).filter(([, v]) => v !== undefined),
+  );
 
 export const httpLanguesService = {
   async lister({ recherche, page, taille }: LanguesFiltres): Promise<Paginated<LangueAvecNiveaux>> {
@@ -31,7 +36,7 @@ export const httpLanguesService = {
     return toLangueAvecNiveaux(await apiRequest<LangueAvecNiveauxDto>(ENDPOINTS.langues, { method: "POST", body: toBody(payload) }));
   },
 
-  /** Modifier la désignation, le code ou les niveaux ouverts. */
+  /** Modifier la désignation, le code, les niveaux ouverts ou les certifications. */
   async modifier(idLangue: number, payload: LanguePayload): Promise<LangueAvecNiveaux> {
     return toLangueAvecNiveaux(
       await apiRequest<LangueAvecNiveauxDto>(ENDPOINTS.langue(idLangue), { method: "PATCH", body: toBody(payload) }),
@@ -44,5 +49,5 @@ export const httpLanguesService = {
   },
 };
 
-/** Données simulées tant que NEXT_PUBLIC_API_MOCK=true (voir .env.development). */
+/** Données simulées tant que NEXT_PUBLIC_MODE=demo (voir .env.development). */
 export const languesService: typeof httpLanguesService = API_MOCK ? languesMock : httpLanguesService;

@@ -3,8 +3,9 @@ import { handlePreflight, json, loginAs, type UtilisateurDto } from "./support/s
 
 /*
  * User story : « En tant qu'administrateur, je veux gérer les langues, afin de maintenir le catalogue. »
- * Critère : interface CRUD. Tâche : page Admin Langues (table Langue : code et libellé), et niveaux ouverts
- * pour chaque langue (association Langue — Niveau, table LangueNiveau).
+ * Critère : interface CRUD. Tâche : page Admin Langues (table Langue : code et libellé), niveaux ouverts
+ * pour chaque langue (association Langue — Niveau, table LangueNiveau) et certifications de la langue
+ * (association Langue 1 — 0..* Certification).
  *
  * L'API est simulée avec page.route sur une base propre à chaque test (ajouts, modifications et
  * suppressions sont reflétés dans la liste).
@@ -29,8 +30,8 @@ interface LangueDto {
   libelle: string;
 }
 
-/** Ligne de la base simulée : la langue et les identifiants de ses niveaux (LangueNiveau). */
-type LigneLangue = LangueDto & { id_niveaux: number[] };
+/** Ligne de la base simulée : la langue, les identifiants de ses niveaux (LangueNiveau) et ses certifications. */
+type LigneLangue = LangueDto & { id_niveaux: number[]; certifications: string[] };
 
 const NIVEAUX = [
   { id_niveau: 1, code: "A1", libelle: "Débutant" },
@@ -51,10 +52,20 @@ const NIVEAUX_INITIAUX: Record<string, number[]> = {
   de: [1, 2, 3, 4],
 };
 
-/** Réponse de l'API : la langue avec ses niveaux. */
-const enReponse = ({ id_niveaux, ...langue }: LigneLangue) => ({
+/** Certifications par langue ; l'espagnol et les suivantes n'en ont pas encore (langues créées avant). */
+const CERTIFICATIONS_INITIALES: Record<string, string[]> = {
+  fr: ["DELF", "DALF"],
+  en: ["IELTS", "TOEIC"],
+  zh: ["HSK"],
+  de: ["Goethe-Zertifikat"],
+  it: ["CILS"],
+};
+
+/** Réponse de l'API : la langue avec ses niveaux et ses certifications. */
+const enReponse = ({ id_niveaux, certifications, ...langue }: LigneLangue) => ({
   ...langue,
   niveaux: NIVEAUX.filter((n) => id_niveaux.includes(n.id_niveau)),
+  certifications: certifications.map((libelle, i) => ({ id_certification: langue.id_langue * 100 + i, libelle })),
 });
 
 /** 12 langues : 2 pages de 10. */
@@ -85,7 +96,11 @@ interface Requete {
 
 /** Simule l'API des langues sur une copie de LANGUES ; renvoie les écritures reçues (POST, PATCH, DELETE). */
 async function mockLangues(page: Page, { conflitCode = false }: { conflitCode?: boolean } = {}) {
-  const db: LigneLangue[] = LANGUES.map((l) => ({ ...l, id_niveaux: NIVEAUX_INITIAUX[l.code] ?? [] }));
+  const db: LigneLangue[] = LANGUES.map((l) => ({
+    ...l,
+    id_niveaux: NIVEAUX_INITIAUX[l.code] ?? [],
+    certifications: CERTIFICATIONS_INITIALES[l.code] ?? [],
+  }));
   const ecritures: Requete[] = [];
 
   await page.route(/\/api\/v1\/niveaux$/, async (route) => {
@@ -161,8 +176,11 @@ test.describe("Gestion des langues", () => {
     await expect(rows(page)).toHaveCount(10);
     await expect(page.getByText("1–10 sur 12 langues")).toBeVisible();
     await expect(row(page, "Français")).toContainText("FR");
-    // Niveaux ouverts propres à chaque langue (LangueNiveau) ; pas de statut : il n'existe pas dans la table Langue
-    await expect(page.getByRole("columnheader")).toHaveText(["Langue", "Code", "Niveaux", "Actions"]);
+    // Niveaux ouverts et certifications propres à chaque langue ; pas de statut : il n'existe pas dans la table Langue
+    await expect(page.getByRole("columnheader")).toHaveText(["Langue", "Code", "Niveaux", "Certifications", "Actions"]);
+    // Certifications triées par libellé
+    await expect(row(page, "Français")).toContainText("DALF, DELF");
+    await expect(row(page, "Espagnol")).toContainText("À renseigner");
     await expect(niveauxDe(page, "Mandarin")).toHaveText(["HSK 1", "HSK 2"]);
     await expect(niveauxDe(page, "Allemand")).toHaveText(["A1", "A2", "B1", "B2"]);
     await expect(row(page, "Espagnol")).toContainText("Aucun niveau");
@@ -200,12 +218,30 @@ test.describe("Gestion des langues", () => {
     // Une nouvelle langue n'ouvre d'abord que les niveaux choisis
     await caseNiveau(formulaire, "A1").check();
     await caseNiveau(formulaire, "A2").check();
+    // Certifications : Entrée ou « Ajouter », espaces en trop retirés, doublon ignoré
+    const certification = formulaire.getByLabel("Nouvelle certification");
+    await certification.fill("  Kiswahili   Proficiency Test ");
+    await certification.press("Enter");
+    await certification.fill("KPT");
+    await formulaire.getByRole("button", { name: "Ajouter", exact: true }).click();
+    await certification.fill("kpt");
+    await expect(formulaire.getByText("Cette certification est déjà dans la liste.")).toBeVisible();
+    await expect(formulaire.getByRole("button", { name: "Ajouter", exact: true })).toBeDisabled();
+    await expect(formulaire.getByRole("list", { name: "Certifications de la langue" }).getByRole("listitem")).toHaveText([
+      "Kiswahili Proficiency Test",
+      "KPT",
+    ]);
     await formulaire.getByRole("button", { name: "Enregistrer" }).click();
 
     await expect(formulaire).toBeHidden();
     await expect(page.getByRole("status").filter({ hasText: "La langue « Swahili » a été ajoutée." })).toBeVisible();
-    // Code enregistré en minuscules (ISO 639), niveaux envoyés par identifiant
-    expect(ecritures).toEqual([{ method: "POST", body: { libelle: "Swahili", code: "sw", id_niveaux: [1, 2] } }]);
+    // Code enregistré en minuscules (ISO 639), niveaux envoyés par identifiant, certifications par libellé
+    expect(ecritures).toEqual([
+      {
+        method: "POST",
+        body: { libelle: "Swahili", code: "sw", id_niveaux: [1, 2], certifications: ["Kiswahili Proficiency Test", "KPT"] },
+      },
+    ]);
     await expect(page.getByText("1–10 sur 13 langues")).toBeVisible();
   });
 
@@ -220,6 +256,7 @@ test.describe("Gestion des langues", () => {
     await expect(formulaire.getByText("La désignation est requise.")).toBeVisible();
     await expect(formulaire.getByText("Le code est requis.")).toBeVisible();
     await expect(formulaire.getByText("Choisissez au moins un niveau ouvert pour cette langue.")).toBeVisible();
+    await expect(formulaire.getByText("Ajoutez au moins une certification pour cette langue (ex. DELF, IELTS, HSK).")).toBeVisible();
     await expect(formulaire.getByLabel("Désignation *")).toBeFocused();
     expect(ecritures).toHaveLength(0);
   });
@@ -233,6 +270,8 @@ test.describe("Gestion des langues", () => {
     await formulaire.getByLabel("Désignation *").fill("Frison");
     await formulaire.getByLabel("Code *").fill("FR");
     await caseNiveau(formulaire, "A1").check();
+    await formulaire.getByLabel("Nouvelle certification").fill("Frysk");
+    await formulaire.getByLabel("Nouvelle certification").press("Enter");
     await formulaire.getByRole("button", { name: "Enregistrer" }).click();
 
     await expect(formulaire.getByText("Ce code est déjà utilisé par une autre langue.")).toBeVisible();
@@ -254,7 +293,7 @@ test.describe("Gestion des langues", () => {
     await formulaire.getByRole("button", { name: "Enregistrer" }).click();
 
     await expect(page.getByRole("status").filter({ hasText: "La langue « Chinois mandarin » a été mise à jour." })).toBeVisible();
-    expect(ecritures).toEqual([{ method: "PATCH", id: 3, body: { libelle: "Chinois mandarin", code: "zh", id_niveaux: [7, 8] } }]);
+    expect(ecritures).toEqual([{ method: "PATCH", id: 3, body: { libelle: "Chinois mandarin", code: "zh", id_niveaux: [7, 8], certifications: ["HSK"] } }]);
     await expect(row(page, "Chinois mandarin")).toHaveCount(1);
   });
 
@@ -271,6 +310,28 @@ test.describe("Gestion des langues", () => {
     await expect(page.getByRole("status").filter({ hasText: "La langue « Allemand » a été mise à jour." })).toBeVisible();
     expect(ecritures.at(-1)).toMatchObject({ method: "PATCH", id: 5, body: { id_niveaux: [2, 3, 4, 5] } });
     await expect(niveauxDe(page, "Allemand")).toHaveText(["A2", "B1", "B2", "C1"]);
+  });
+
+  test("associe les certifications à une langue qui n'en a pas encore, et en retire", async ({ page }) => {
+    const ecritures = await mockLangues(page);
+    await page.goto(PAGE_URL);
+
+    // Langue créée avant l'association : il faut lui donner une certification pour l'enregistrer
+    await action(page, "Espagnol", "Modifier");
+    const formulaire = panel(page, "Modifier la langue");
+    await caseNiveau(formulaire, "A1").check();
+    await formulaire.getByRole("button", { name: "Enregistrer" }).click();
+    await expect(formulaire.getByText("Ajoutez au moins une certification pour cette langue (ex. DELF, IELTS, HSK).")).toBeVisible();
+    await formulaire.getByLabel("Nouvelle certification").fill("DELE");
+    await formulaire.getByLabel("Nouvelle certification").press("Enter");
+    await formulaire.getByLabel("Nouvelle certification").fill("SIELE");
+    await formulaire.getByLabel("Nouvelle certification").press("Enter");
+    await formulaire.getByRole("button", { name: "Retirer SIELE" }).click();
+    await formulaire.getByRole("button", { name: "Enregistrer" }).click();
+
+    await expect(page.getByRole("status").filter({ hasText: "La langue « Espagnol » a été mise à jour." })).toBeVisible();
+    expect(ecritures.at(-1)).toMatchObject({ method: "PATCH", id: 6, body: { certifications: ["DELE"] } });
+    await expect(row(page, "Espagnol")).toContainText("DELE");
   });
 
   test("« Tout cocher » ouvre tous les niveaux, « Tout décocher » les ferme", async ({ page }) => {

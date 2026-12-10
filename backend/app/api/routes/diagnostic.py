@@ -3,6 +3,8 @@
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import DbSession, UtilisateurConnecte
 from app.models import Question, Reponse, Role
@@ -32,7 +34,8 @@ from app.services.diagnostic import (
 from app.services.diagnostic import (
     lister_questions as lister_questions_service,
 )
-from app.services.scoring import CodeErreurScoring, ErreurScoring, cadre_de_langue
+from app.services.parcours import generer_parcours_pour_tentative
+from app.services.scoring import CodeErreurScoring, ErreurScoring, cadre_de_langue, resultat_detaille
 from app.services.scoring import terminer_tentative as terminer_tentative_service
 
 router = APIRouter(tags=["diagnostic"])
@@ -104,6 +107,11 @@ def _question_out(question: Question, niveau: str) -> QuestionOut:
         support=question.support,
         audio_url=question.audio_url,
         audio_texte=question.audio_texte,
+        format=question.format_exercice,
+        lettres_melangees=question.lettres_melangees,
+        duree_secondes=question.duree_secondes,
+        duree_minimale_secondes=question.duree_minimale_secondes,
+        mots_minimum=question.mots_minimum,
     )
 
 
@@ -118,10 +126,11 @@ def _reponse_out(reponse: Reponse) -> ReponseOut:
 
 @router.get("/diagnostic/langues", response_model=list[LangueDiagnosticOut])
 def lister_langues(db: DbSession, utilisateur: UtilisateurConnecte) -> list[LangueDiagnosticOut]:
-    """Langues proposées sur l'écran d'accueil du test, avec leur échelle et leur disponibilité."""
+    """Langues choisies par l'apprenant à l'inscription, avec leur échelle et leur disponibilité."""
     if utilisateur.role != Role.APPRENANT:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Droits insuffisants.")
 
+    codes_inscrits = {langue.code for langue in utilisateur.apprenant.langues} if utilisateur.apprenant else set()
     return [
         LangueDiagnosticOut(
             code=item.langue.code,
@@ -132,6 +141,7 @@ def lister_langues(db: DbSession, utilisateur: UtilisateurConnecte) -> list[Lang
             disponible=item.niveau_depart is not None,
         )
         for item in lister_langues_service(db)
+        if item.langue.code in codes_inscrits
     ]
 
 
@@ -156,6 +166,7 @@ def lister_questions(
 @router.post(
     "/diagnostic/tentatives",
     response_model=TentativeOut,
+    response_model_exclude_none=True,
     status_code=status.HTTP_201_CREATED,
 )
 def creer_tentative(
@@ -163,7 +174,7 @@ def creer_tentative(
     db: DbSession,
     utilisateur: UtilisateurConnecte,
 ) -> TentativeOut:
-    """Crée une tentative de diagnostic pour le premier niveau ayant des questions disponibles."""
+    """Crée une tentative et fige jusqu'à 20 questions issues des niveaux ouverts."""
     if utilisateur.role != Role.APPRENANT:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Droits insuffisants.")
 
@@ -171,10 +182,24 @@ def creer_tentative(
         tentative = creer_tentative_service(db, utilisateur.id_user, donnees.code_langue)
     except ErreurDiagnostic as erreur:
         raise _convertir_erreur(erreur) from None
+    questions_par_id = {
+        question.id_question: question
+        for question in db.scalars(
+            select(Question)
+            .options(selectinload(Question.niveau))
+            .where(Question.id_question.in_(tentative.questions_ids))
+        ).all()
+    }
+    if len(questions_par_id) != len(tentative.questions_ids):
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Une question de la tentative est indisponible.")
     return TentativeOut(
         id_tentative=tentative.id_test,
         code_langue=tentative.langue.code,
         code_niveau=tentative.niveau.code,
+        questions=[
+            _question_out(questions_par_id[id_question], questions_par_id[id_question].niveau.code)
+            for id_question in tentative.questions_ids
+        ],
     )
 
 
@@ -220,10 +245,13 @@ def terminer_tentative(
     except ErreurScoring as erreur:
         raise _convertir_erreur_scoring(erreur) from None
 
-    # Libérer la connexion PostgreSQL avant l'appel HTTP : le service IA peut prendre plusieurs dizaines de secondes.
+    # Détail déterministe calculé avant de libérer la connexion, comme le score lui-même.
     id_test = tentative.id_test
+    competences_deterministes, donnees_analyse = resultat_detaille(db, id_test)
+    # Libérer la connexion PostgreSQL avant l'appel HTTP : le service IA peut prendre plusieurs dizaines de secondes.
     db.close()
-    analyse = analyser_tentative(id_test)
+    analyse = analyser_tentative(id_test, donnees_analyse)
+    generer_parcours_pour_tentative(id_test)
 
     return ScoreDiagnosticOut(
         id_tentative=id_test,
@@ -231,7 +259,10 @@ def terminer_tentative(
         percentage=float(score),
         level=code_niveau,
         framework=cadre.value,
-        competences=analyse.competences if analyse else None,
+        # Le détail déterministe prime sur l'analyse IA dès que la banque est enrichie :
+        # l'agent interprète les faits, il ne recalcule pas les scores.
+        competences=competences_deterministes or (analyse.competences if analyse else None),
         points_faibles=analyse.points_faibles if analyse else None,
         phase_assimil=analyse.phase_assimil if analyse else None,
+        donnees_analyse=donnees_analyse or None,
     )

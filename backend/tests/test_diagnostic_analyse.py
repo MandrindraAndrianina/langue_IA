@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Langue, Niveau, Question, StatutDiagnostic
 from app.models import TestDiagnostic as TentativeDiagnostic
-from app.schemas.ia import ReponseDiagnosticIA
+from app.schemas.ia import NIVEAUX_IA, VERSION_AGENT_DIAGNOSTIC, PreuveDiagnosticIA, ReponseDiagnosticIA
 from app.services import analyse_diagnostic
 from app.services.ia import ErreurServiceIA
 from tests.conftest import creer_utilisateur, entete
@@ -33,6 +33,9 @@ class FauxServiceIA:
         if self.erreur is not None:
             raise self.erreur
         points = self.points or []
+        niveaux = NIVEAUX_IA[requete.contexte.referentiel]
+        niveau_estime = self.niveau_estime or requete.contexte.niveau_preliminaire
+        ecart = niveaux.index(niveau_estime) - niveaux.index(requete.contexte.niveau_preliminaire)
         return ReponseDiagnosticIA.model_validate(
             {
                 "request_id": str(requete.request_id),
@@ -43,7 +46,7 @@ class FauxServiceIA:
                 "resultat": {
                     "code_langue": requete.contexte.code_langue,
                     "referentiel": requete.contexte.referentiel,
-                    "niveau_estime": self.niveau_estime or requete.contexte.niveau_preliminaire,
+                    "niveau_estime": niveau_estime,
                     "phase_assimil": self.phase,
                     "points_faibles": [
                         {**point, "id_question": point.get("id_question", requete.entree.reponses[0].id_question)}
@@ -51,7 +54,7 @@ class FauxServiceIA:
                     ],
                     "score_confiance": 0.6,
                     "niveau_preliminaire": requete.contexte.niveau_preliminaire,
-                    "ecart_avec_niveau_preliminaire": 0,
+                    "ecart_avec_niveau_preliminaire": ecart,
                 },
                 "meta": {
                     "duree_ms": 1200,
@@ -86,12 +89,18 @@ def _creer_question(
     competence: str = "grammaire",
     reponse_correcte: str = "is",
     type_reponse: str = "choix",
+    enonce: str | None = None,
+    choix: list[str] | None = None,
 ) -> Question:
+    if enonce is None:
+        enonce = "She ___ a student." if type_reponse == "choix" else "Présentez-vous en anglais."
+    if choix is None and type_reponse == "choix":
+        choix = ["is", "are"]
     question = Question(
-        enonce="She ___ a student." if type_reponse == "choix" else "Présentez-vous en anglais.",
+        enonce=enonce,
         competence=competence,
         type_reponse=type_reponse,
-        choix=["is", "are"] if type_reponse == "choix" else None,
+        choix=choix,
         reponse_correcte=reponse_correcte if type_reponse == "choix" else None,
         langue=langue,
         niveau=niveau,
@@ -127,6 +136,17 @@ def _references(db: Session, code_langue: str = "en"):
     return langue, niveau
 
 
+def test_transcription_texte_reconnue_comme_preuve_d_expression_orale():
+    preuve = PreuveDiagnosticIA(
+        id_question="oral-1",
+        competence="oral",
+        type_reponse="texte",
+        contenu="I live in London.",
+    )
+
+    assert analyse_diagnostic._preuve_directe("expression_orale", preuve)
+
+
 def test_persiste_l_analyse_et_expose_les_champs_publics(client, db: Session, ia: FauxServiceIA):
     apprenant = creer_utilisateur(db)
     langue, niveau = _references(db)
@@ -141,7 +161,8 @@ def test_persiste_l_analyse_et_expose_les_champs_publics(client, db: Session, ia
     _repondre(client, apprenant, tentative, questions[1], "are")
     _repondre(client, apprenant, tentative, questions[2], "is")
     _repondre(client, apprenant, tentative, questions[3], "My name is Rova.")
-    ia.points = [POINT_FAIBLE]
+    # La preuve citée doit être une production libre : le service IA vérifie la même règle des deux côtés.
+    ia.points = [{**POINT_FAIBLE, "id_question": str(questions[3].id_question)}]
     ia.niveau_estime = "C2"
 
     response = _terminer(client, apprenant, tentative)
@@ -161,17 +182,73 @@ def test_persiste_l_analyse_et_expose_les_champs_publics(client, db: Session, ia
     # Rien d'identifiant ni de corrigé ne part vers le service IA.
     (requete,) = ia.appels
     assert requete.contexte.code_langue == "en"
+    assert requete.version_agent == VERSION_AGENT_DIAGNOSTIC
     assert requete.contexte.niveau_preliminaire == "A1"
     assert requete.entree.score_preliminaire == 66.67
     assert [reponse.id_question for reponse in requete.entree.reponses] == [str(q.id_question) for q in questions]
-    # Seule la réponse de l'apprenant est transmise : jamais la clé de correction, y compris pour une réponse libre.
+    # Seule la réponse de l'apprenant est transmise comme production : jamais la clé de correction.
     assert [reponse.contenu for reponse in requete.entree.reponses] == ["is", "are", "is", "My name is Rova."]
+    assert [reponse.enonce for reponse in requete.entree.reponses] == [
+        "She ___ a student.",
+        "She ___ a student.",
+        "She ___ a student.",
+        "Présentez-vous en anglais.",
+    ]
     assert "reponse_correcte" not in requete.model_dump_json()
 
     db.refresh(tentative)
     assert tentative.analyse_ia is not None
     assert tentative.analyse_ia["request_id"] == str(requete.request_id)
     assert tentative.analyse_ia["resultat"]["niveau_estime"] == "C2"
+
+
+def test_transmet_les_enonces_avec_les_reponses_courtes(client, db: Session, ia: FauxServiceIA):
+    """Cas 1 et 2 : chaque énoncé court accompagne la réponse correspondante."""
+    apprenant = creer_utilisateur(db)
+    langue, niveau = _references(db)
+    tentative = _creer_tentative(db, apprenant, langue, niveau)
+    questions = [
+        _creer_question(db, langue, niveau, enonce="She ___ a student.", reponse_correcte="is"),
+        _creer_question(
+            db,
+            langue,
+            niveau,
+            enonce="I ___ coffee every morning.",
+            reponse_correcte="drink",
+            choix=["drink", "is"],
+        ),
+    ]
+    _repondre(client, apprenant, tentative, questions[0], "is")
+    _repondre(client, apprenant, tentative, questions[1], "drink")
+
+    response = _terminer(client, apprenant, tentative)
+
+    assert response.status_code == 200
+    (requete,) = ia.appels
+    assert [(preuve.enonce, preuve.contenu, preuve.competence) for preuve in requete.entree.reponses] == [
+        ("She ___ a student.", "is", "grammaire"),
+        ("I ___ coffee every morning.", "drink", "grammaire"),
+    ]
+    assert requete.contexte.code_langue == "en"
+    assert requete.contexte.referentiel == "CECRL"
+    assert requete.contexte.niveau_preliminaire == "A1"
+
+
+def test_enonce_absent_reste_absent_sans_bloquer_l_analyse(client, db: Session, ia: FauxServiceIA):
+    """Cas 3 : un énoncé vide n'est pas inventé et l'analyse reste exploitable."""
+    apprenant = creer_utilisateur(db)
+    langue, niveau = _references(db)
+    tentative = _creer_tentative(db, apprenant, langue, niveau)
+    question = _creer_question(db, langue, niveau, enonce="   ")
+    _repondre(client, apprenant, tentative, question, "is")
+
+    response = _terminer(client, apprenant, tentative)
+
+    assert response.status_code == 200
+    (requete,) = ia.appels
+    assert requete.entree.reponses[0].enonce is None
+    assert requete.entree.reponses[0].contenu == "is"
+    assert "enonce" in requete.model_dump_json()
 
 
 def test_reutilise_l_analyse_sans_second_appel(client, db: Session, ia: FauxServiceIA):
@@ -291,6 +368,12 @@ def test_ne_transmet_pas_l_identite_de_l_apprenant(client, db: Session, ia: Faux
     # L'enveloppe ne porte aucune identité : ni e-mail, ni identifiant d'utilisateur, ni champ libre.
     assert "rova@exemple.com" not in requete.model_dump_json()
     assert set(requete.model_dump()) == {"request_id", "version_agent", "contexte", "entree"}
-    # Ce qui part réellement (``exclude_none``) : la leçon atteinte (US157) ne concerne pas le diagnostic.
-    assert set(requete.contexte.model_dump(exclude_none=True)) == {"code_langue", "referentiel", "niveau_preliminaire"}
+    # Ce qui part réellement (``exclude_none``) : la leçon atteinte (US157) ne concerne pas le diagnostic ;
+    # ``niveau_confirme`` (US-IA-CHAT-03) est un booléen du contrat de contexte, pas une identité.
+    assert set(requete.contexte.model_dump(exclude_none=True)) == {
+        "code_langue",
+        "referentiel",
+        "niveau_preliminaire",
+        "niveau_confirme",
+    }
     assert "id_user" not in requete.model_dump_json()

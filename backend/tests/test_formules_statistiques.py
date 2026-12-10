@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
-from app.models import Atelier, Langue, Role, StatutAtelier
+from app.models import Atelier, Langue, Niveau, Role, StatutAtelier
 from tests.conftest import creer_utilisateur, entete
 
 
@@ -42,7 +42,12 @@ class TestStatistiques:
         formateur = creer_utilisateur(db, Role.FORMATEUR, email="hery@exemple.com")
         anglais = db.scalar(select(Langue).where(Langue.code == "en"))
         maintenant = datetime.now(UTC)
-        atelier = {"capacite_max": 10, "id_langue": anglais.id_langue, "id_formateur": formateur.id_user}
+        b1 = db.scalar(select(Niveau).where(Niveau.code == "B1"))
+        atelier = {
+            "titre": "Conversation", "description": "Atelier de conversation.", "duree": 60, "salle": "Salle 1",
+            "capacite_max": 10, "id_langue": anglais.id_langue, "id_formateur": formateur.id_user,
+            "id_niveau": b1.id_niveau,
+        }  # fmt: skip
         db.add_all(
             [
                 Atelier(date_heure=maintenant + timedelta(days=2), **atelier),

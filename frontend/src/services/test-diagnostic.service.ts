@@ -5,9 +5,12 @@ import { DOMAINES, estLienSur, lacunesDe, PHASES } from "@/lib/resultatDiagnosti
 import { testDiagnosticMockService } from "@/mocks/test-diagnostic.mock";
 import {
   COMPETENCES_TEST,
+  FORMATS_EXERCICE,
   type CadreReference,
   type CompetenceResultat,
   type CompetenceTest,
+  type DonneeAnalyse,
+  type FormatExercice,
   type IssueTerminaison,
   type Justification,
   type PhaseAssimil,
@@ -29,6 +32,10 @@ interface QuestionDto {
   competence: CompetenceTest;
   type_reponse: "choix" | "texte" | "audio";
   enonce: string;
+  /** Champs du test de positionnement enrichi : facultatifs, absents sur les questions historiques. */
+  format?: FormatExercice | null;
+  lettres_melangees?: string[] | null;
+  duree_secondes?: number | null;
   choix?: string[];
   support?: string | null;
   audio_url?: string | null;
@@ -50,6 +57,10 @@ interface SessionTestDto {
   id_tentative: number;
   code_langue: string;
   code_niveau: string;
+}
+
+interface TentativeAvecQuestionsDto extends SessionTestDto {
+  questions: QuestionDto[];
 }
 
 /** GET /diagnostic/tentatives/en-cours : la tentative et les réponses déjà enregistrées. */
@@ -87,6 +98,19 @@ interface ScoreDiagnosticDto {
   points_faibles?: { domaine: string; detail?: string | null }[] | null;
   phase_assimil?: string | null;
   justification?: { resume?: string | null; sources?: SourceReferentielDto[] | null } | null;
+  /** Dossier par exercice pour l'agent diagnostic : facultatif, non calculé par le frontend. */
+  donnees_analyse?: DonneeAnalyseDto[] | null;
+}
+
+interface DonneeAnalyseDto {
+  id_question: string;
+  competence: CompetenceTest;
+  format: FormatExercice;
+  difficulte: number;
+  justesse: boolean;
+  temps_reponse_secondes: number;
+  transcription?: string | null;
+  confiance_stt?: number | null;
 }
 
 const texte = (valeur: unknown): string | undefined =>
@@ -116,6 +140,36 @@ function lirePointsFaibles(dto: ScoreDiagnosticDto["points_faibles"]): PointFaib
 }
 
 const lirePhase = (phase: unknown): PhaseAssimil | undefined => PHASES.find((p) => p === phase);
+
+/** Faits par exercice pour l'agent : on écarte les lignes invalides plutôt que d'en inventer. */
+function lireDonneesAnalyse(dto: ScoreDiagnosticDto["donnees_analyse"]): DonneeAnalyse[] | undefined {
+  if (!Array.isArray(dto)) return undefined;
+  const vues = new Set<string>();
+  return dto.flatMap((item): DonneeAnalyse[] => {
+    const idQuestion = texte(item?.id_question);
+    const competence = COMPETENCES_TEST.find((c) => c === item?.competence);
+    const format = FORMATS_EXERCICE.find((f) => f === item?.format);
+    const { difficulte, justesse, temps_reponse_secondes } = item ?? {};
+    const valide = idQuestion && competence && format && !vues.has(idQuestion)
+      && Number.isInteger(difficulte) && difficulte >= 1
+      && typeof justesse === "boolean"
+      && Number.isFinite(temps_reponse_secondes) && temps_reponse_secondes >= 0;
+    if (!valide) return [];
+    vues.add(idQuestion);
+    const transcription = texte(item.transcription);
+    const confiance = item.confiance_stt;
+    return [{
+      idQuestion,
+      competence,
+      format,
+      difficulte,
+      justesse,
+      tempsReponseSecondes: temps_reponse_secondes,
+      transcription,
+      confianceStt: typeof confiance === "number" && Number.isFinite(confiance) ? confiance : undefined,
+    }];
+  });
+}
 
 /**
  * Justification et sources du référentiel ; les sources incomplètes ou en double sont écartées,
@@ -180,7 +234,7 @@ export interface TestDiagnosticGateway {
 async function questionsDeTentative(codeLangue: string, codeNiveau: string): Promise<Question[]> {
   const params = new URLSearchParams({ code_langue: codeLangue, code_niveau: codeNiveau });
   const questionDtos = await apiRequest<QuestionDto[]>(`${ENDPOINTS.diagnostic.questions}?${params}`);
-  // Les réponses orales attendent le stockage des médias côté backend ; le reste suit l'ordre des étapes
+  // Les réponses vocales sont des transcriptions texte ; seuls les anciens payloads audio sont exclus.
   const questions = trierParEtape(questionDtos.filter((question) => question.type_reponse !== "audio").map(toQuestion));
   if (questions.length === 0) {
     throw new Error("Aucune question textuelle ou à choix n'est disponible pour cette tentative.");
@@ -209,6 +263,9 @@ const toQuestion = (dto: QuestionDto): Question => ({
   competence: dto.competence,
   typeReponse: dto.type_reponse,
   enonce: dto.enonce,
+  format: dto.format ?? undefined,
+  lettresMelangees: dto.lettres_melangees ?? undefined,
+  dureeSecondes: dto.duree_secondes ?? undefined,
   choix: dto.choix,
   support: dto.support ?? undefined,
   audioUrl: dto.audio_url ?? undefined,
@@ -234,11 +291,19 @@ export const httpTestDiagnosticService = {
   },
 
   async demarrer(langue: string, _objectif: ObjectifFormation, _creneaux: string[]): Promise<SessionTest> {
-    const tentative = await apiRequest<SessionTestDto>(ENDPOINTS.diagnostic.tentatives, {
+    const tentative = await apiRequest<TentativeAvecQuestionsDto>(ENDPOINTS.diagnostic.tentatives, {
       method: "POST",
       body: { code_langue: langue },
     });
-    const questions = await questionsDeTentative(tentative.code_langue, tentative.code_niveau);
+    if (!Array.isArray(tentative.questions)) {
+      throw new Error("Le serveur n'a pas renvoyé les questions figées de la tentative.");
+    }
+    const questions = trierParEtape(
+      tentative.questions.filter((question) => question.type_reponse !== "audio").map(toQuestion),
+    );
+    if (questions.length === 0) {
+      throw new Error("Aucune question textuelle ou à choix n'est disponible pour cette tentative.");
+    }
     return sessionDepuis(tentative, questions, questions)!;
   },
 
@@ -250,7 +315,14 @@ export const httpTestDiagnosticService = {
     progression: ReponseProgression = { numeroQuestion: 1, totalQuestions: 1, questionSuivante: null },
   ): Promise<RetourReponse> {
     if (reponse.type === "audio") {
-      throw new Error("L'enregistrement des réponses audio sera disponible après la mise en place du stockage des médias.");
+      throw new Error("Les fichiers de réponse audio ne sont pas pris en charge ; utilisez la reconnaissance vocale du navigateur.");
+    }
+    if (reponse.type === "sans_reponse" || reponse.type === "automatique") {
+      throw new Error(
+        reponse.type === "automatique"
+          ? "La réponse automatique est réservée au mode démonstration."
+          : "Le passage automatique nécessite le service de diagnostic.",
+      );
     }
     const reponseFournie = reponse.type === "choix" ? valeurChoix : reponse.texte;
     if (!reponseFournie?.trim()) {
@@ -318,6 +390,7 @@ export const httpTestDiagnosticService = {
         pointsFaibles: lirePointsFaibles(dto.points_faibles),
         phaseAssimil: lirePhase(dto.phase_assimil),
         justification: lireJustification(dto.justification),
+        donneesAnalyse: lireDonneesAnalyse(dto.donnees_analyse),
       },
     };
   },

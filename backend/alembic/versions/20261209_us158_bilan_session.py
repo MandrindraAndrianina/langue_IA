@@ -8,7 +8,9 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "20261209_us158_bilan_session"
-down_revision: str | None = "20261119_us157_feedback"
+# US158 a été développée avant la remise à niveau sur `develop` : la migration suit désormais la tête courante
+# (`20261209_res_abonnement_null`) pour garder une seule tête Alembic.
+down_revision: str | None = "20261209_res_abonnement_null"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

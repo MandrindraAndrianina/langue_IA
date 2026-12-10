@@ -110,3 +110,39 @@ class ErreurEntreeInvalide(ErreurServiceIA):
     """Entrée conforme au schéma de l'agent mais incomplète pour sa tâche (par exemple une leçon atteinte absente)."""
 
     code = CodeErreur.ENTREE_INVALIDE
+
+
+class ErreurTts(ErreurServiceIA):
+    """Erreur générique d'un fournisseur de synthèse vocale (US163)."""
+
+    code = CodeErreur.TTS_INDISPONIBLE
+
+
+class ErreurTtsDesactive(ErreurServiceIA):
+    """Aucune synthèse vocale n'est configurée : ``TTS_FOURNISSEUR=desactive`` (définitif)."""
+
+    code = CodeErreur.TTS_DESACTIVE
+
+
+class ErreurTtsTimeout(ErreurTts):
+    """Le fournisseur n'a pas produit l'audio dans le délai imparti (temporaire)."""
+
+    code = CodeErreur.TTS_TIMEOUT
+
+
+class ErreurTtsConfiguration(ErreurServiceIA):
+    """Configuration TTS absente ou incohérente (définitif : réessayer n'y change rien)."""
+
+    code = CodeErreur.TTS_CONFIGURATION
+
+
+class ErreurTtsRequete(ErreurTts):
+    """Texte, langue ou voix refusés par le fournisseur (définitif)."""
+
+    code = CodeErreur.TTS_REQUETE_INVALIDE
+
+
+class ErreurReponseTts(ErreurTts):
+    """Réponse vide ou mal formée du fournisseur de synthèse (souvent transitoire)."""
+
+    code = CodeErreur.TTS_REPONSE_INVALIDE

@@ -1,5 +1,6 @@
 "use client";
-import { Globe, Loader2, Save } from "lucide-react";
+import { Globe, Loader2, Plus, Save, X } from "lucide-react";
+import { useState, type KeyboardEvent } from "react";
 import Link from "next/link";
 import Alert from "@/components/ui/Alert";
 import Button from "@/components/ui/Button";
@@ -12,7 +13,7 @@ import { useNiveaux } from "@/hooks/useNiveaux";
 import { ApiError, HTTP_STATUS, getErrorMessage } from "@/lib/api-client";
 import { ROUTES } from "@/lib/routes";
 import { formatCodeLangue, normaliserEspaces } from "@/lib/saisie";
-import { validateLangue } from "@/lib/validation/langue";
+import { CERTIFICATION_MAX_LONGUEUR, validateLangue } from "@/lib/validation/langue";
 import type { LangueAvecNiveaux, LangueFormValues, Niveau } from "@/types/langue";
 import LangueFlag from "./LangueFlag";
 
@@ -22,8 +23,13 @@ const ERREURS = {
 
 const toFormValues = (langue: LangueAvecNiveaux | null): LangueFormValues =>
   langue
-    ? { libelle: langue.libelle, code: langue.code.toUpperCase(), idNiveaux: langue.niveaux.map((n) => n.idNiveau) }
-    : { libelle: "", code: "", idNiveaux: [] };
+    ? {
+        libelle: langue.libelle,
+        code: langue.code.toUpperCase(),
+        idNiveaux: langue.niveaux.map((n) => n.idNiveau),
+        certifications: langue.certifications.map((c) => c.libelle),
+      }
+    : { libelle: "", code: "", idNiveaux: [], certifications: [] };
 
 interface LanguePanelProps {
   /** null : création d'une nouvelle langue. */
@@ -32,7 +38,10 @@ interface LanguePanelProps {
   onSaved: (langue: LangueAvecNiveaux) => void;
 }
 
-/** Ajout ou modification d'une langue : désignation, code et niveaux ouverts (association LangueNiveau). */
+/**
+ * Ajout ou modification d'une langue : désignation, code, niveaux ouverts (association LangueNiveau)
+ * et certifications de la langue (DELF, IELTS, HSK…).
+ */
 export default function LanguePanel({ langue, onClose, onSaved }: LanguePanelProps) {
   const creer = useCreerLangue();
   const modifier = useModifierLangue();
@@ -47,6 +56,7 @@ export default function LanguePanel({ langue, onClose, onSaved }: LanguePanelPro
         // Le code est affiché en majuscules mais enregistré en minuscules (ISO 639)
         code: v.code.trim().toLowerCase(),
         idNiveaux: v.idNiveaux,
+        certifications: v.certifications,
       };
       if (langue) modifier.mutate({ idLangue: langue.idLangue, payload }, { onSuccess: onSaved });
       else creer.mutate(payload, { onSuccess: onSaved });
@@ -96,6 +106,12 @@ export default function LanguePanel({ langue, onClose, onSaved }: LanguePanelPro
         </FormField>
 
         <ChoixNiveaux choisis={values.idNiveaux} error={errors.idNiveaux} onChange={(ids) => setField("idNiveaux", ids)} />
+
+        <ChoixCertifications
+          certifications={values.certifications}
+          error={errors.certifications}
+          onChange={(libelles) => setField("certifications", libelles)}
+        />
 
         <div className="mt-6 grid grid-cols-2 gap-3">
           <Button type="button" variant="secondary" onClick={onClose} disabled={mutation.isPending}>
@@ -185,6 +201,86 @@ function ChoixNiveaux({ choisis, error, onChange }: ChoixNiveauxProps) {
       ) : (
         <p id="langue-niveaux-aide" className="mt-1.5 text-small text-content-secondary">
           Seuls les niveaux cochés seront proposés pour cette langue (tests, parcours, exercices).
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+interface ChoixCertificationsProps {
+  certifications: string[];
+  error?: string;
+  onChange: (libelles: string[]) => void;
+}
+
+/** Certifications de la langue : saisie libre (Entrée ou « Ajouter »), doublons ignorés sans tenir compte de la casse. */
+function ChoixCertifications({ certifications, error, onChange }: ChoixCertificationsProps) {
+  const [saisie, setSaisie] = useState("");
+  const libelle = normaliserEspaces(saisie);
+  const doublon = certifications.some((c) => c.toLocaleLowerCase("fr") === libelle.toLocaleLowerCase("fr"));
+
+  function ajouter() {
+    if (!libelle) return;
+    if (!doublon) onChange([...certifications, libelle]);
+    setSaisie("");
+  }
+
+  function surTouche(event: KeyboardEvent<HTMLInputElement>) {
+    // Entrée ajoute la certification au lieu d'envoyer le formulaire
+    if (event.key === "Enter") {
+      event.preventDefault();
+      ajouter();
+    }
+  }
+
+  const messageId = error ? "langue-certifications-message" : "langue-certifications-aide";
+
+  return (
+    <fieldset className="mt-4" aria-describedby={messageId}>
+      <legend className="mb-1.5 font-medium text-content">Certifications *</legend>
+
+      {certifications.length > 0 && (
+        <ul aria-label="Certifications de la langue" className="mb-2 flex flex-wrap gap-1.5">
+          {certifications.map((c) => (
+            <li key={c} className="flex items-center gap-1 rounded-full bg-primary/5 py-0.5 pl-2.5 pr-1 text-small font-medium text-primary ring-1 ring-inset ring-primary/15">
+              {c}
+              <button
+                type="button"
+                onClick={() => onChange(certifications.filter((autre) => autre !== c))}
+                aria-label={`Retirer ${c}`}
+                className="rounded-full p-0.5 hover:bg-primary/10"
+              >
+                <X size={14} aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="flex gap-2">
+        <Input
+          id="langue-certification"
+          aria-label="Nouvelle certification"
+          invalid={Boolean(error)}
+          placeholder="Ex. : DELF"
+          maxLength={CERTIFICATION_MAX_LONGUEUR}
+          value={saisie}
+          onChange={(e) => setSaisie(e.target.value)}
+          onKeyDown={surTouche}
+        />
+        <Button type="button" variant="secondary" onClick={ajouter} disabled={!libelle || doublon} className="shrink-0">
+          <Plus size={18} aria-hidden />
+          Ajouter
+        </Button>
+      </div>
+
+      {error ? (
+        <p id="langue-certifications-message" className="msg-error mt-1.5">
+          {error}
+        </p>
+      ) : (
+        <p id="langue-certifications-aide" className="mt-1.5 text-small text-content-secondary">
+          {doublon ? "Cette certification est déjà dans la liste." : "Certifications préparées ou reconnues pour cette langue."}
         </p>
       )}
     </fieldset>

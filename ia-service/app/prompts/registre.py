@@ -11,16 +11,30 @@ from app.llm.base import MessageLLM
 from app.prompts.bibliotheque_few_shot import BibliothequeFewShot
 from app.prompts.variables import (
     ExempleFewShot,
+    ExempleFewShotPositionnement,
     VariablesBilanSession,
     VariablesConversationChatbot,
+    VariablesConversationChatbotV2,
+    VariablesCorrectionChatbot,
     VariablesCorrectionReponseLibre,
     VariablesEvaluationDiagnostic,
+    VariablesExerciceChatbot,
+    VariablesMemoireChatbot,
+    VariablesRecommandation,
+    VariablesTraductionChatbot,
 )
 
 VERSION_EVALUATION_DIAGNOSTIC = "1.1.0"
-VERSION_CONVERSATION_CHATBOT = "1.0.0"
+VERSION_EVALUATION_POSITIONNEMENT = "1.2.0"
+VERSION_CONVERSATION_CHATBOT = "1.2.0"
+VERSION_CONVERSATION_CHATBOT_V2 = "1.3.0"
+VERSION_CORRECTION_CHATBOT = "1.0.0"
+VERSION_TRADUCTION_CHATBOT = "1.0.0"
+VERSION_MEMOIRE_CHATBOT = "1.0.0"
+VERSION_EXERCICE_CHATBOT = "1.0.0"
 VERSION_CORRECTION_REPONSE_LIBRE = "1.0.0"
 VERSION_BILAN_SESSION = "1.0.0"
+VERSION_ACTIONS_RECOMMANDATION = "1.0.0"
 _VARIABLES_TEMPLATE = frozenset(
     {
         "code_langue",
@@ -33,9 +47,34 @@ _VARIABLES_TEMPLATE = frozenset(
     }
 )
 _VARIABLES_TEMPLATE_CHATBOT = frozenset({"contexte_apprenant", "historique", "message"})
+_VARIABLES_TEMPLATE_CHATBOT_V2 = frozenset(
+    {
+        "contexte_apprenant",
+        "historique",
+        "message",
+        "descripteurs_rag",
+        "phase_assimil",
+        "niveau_effectif",
+        "niveau_confirme",
+    }
+)
+_VARIABLES_TEMPLATE_CORRECTION_CHATBOT = frozenset({"message", "niveau_effectif", "phase_assimil", "resume_session"})
+_VARIABLES_TEMPLATE_TRADUCTION_CHATBOT = frozenset({"message", "code_langue", "niveau_effectif"})
+_VARIABLES_TEMPLATE_MEMOIRE_CHATBOT = frozenset(
+    {"code_langue", "referentiel", "niveau_effectif", "phase_assimil", "resume_session", "tours"}
+)
+_VARIABLES_TEMPLATE_EXERCICE_CHATBOT = frozenset(
+    {"contexte_apprenant", "type_erreur", "erreur", "niveau_effectif", "descripteurs_rag"}
+)
 _VARIABLES_TEMPLATE_CORRECTION = frozenset({"contexte_apprenant", "phase", "exercice", "descripteurs_rag"})
 _VARIABLES_TEMPLATE_BILAN = frozenset({"contexte_apprenant", "historique"})
+_VARIABLES_TEMPLATE_RECOMMANDATION = frozenset({"contexte_apprenant", "points_faibles", "niveau_vise"})
 _NOMBRE_EXEMPLES_MAX = 3
+# Les modèles à raisonnement (ex. gpt-oss sur Groq) consomment une part du budget avant d'émettre le JSON. Un
+# plafond trop bas provoque un `json_validate_failed` (HTTP 400) chez Groq, avant même la validation Pydantic :
+# tous les agents en mode JSON gardent une marge commune. Ce plafond ne fait pas partie de l'empreinte du prompt.
+MAX_TOKENS_JSON = 3000
+MAX_TOKENS_JSON_LONG = 4000  # Réécriture complète attendue pour la correction en phase active.
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,13 +114,32 @@ class RegistrePrompts:
         self._bibliotheque_few_shot = bibliotheque_few_shot or BibliothequeFewShot()
         self._definitions = {
             ("diagnostic", "evaluation", VERSION_EVALUATION_DIAGNOSTIC): self._charger_evaluation_diagnostic(),
+            (
+                "diagnostic",
+                "evaluation",
+                VERSION_EVALUATION_POSITIONNEMENT,
+            ): self._charger_evaluation_positionnement(),
             ("chatbot", "conversation", VERSION_CONVERSATION_CHATBOT): self._charger_conversation_chatbot(),
+            (
+                "chatbot",
+                "conversation",
+                VERSION_CONVERSATION_CHATBOT_V2,
+            ): self._charger_conversation_chatbot_v2(),
+            ("chatbot", "correction", VERSION_CORRECTION_CHATBOT): self._charger_correction_chatbot(),
+            ("chatbot", "traduction", VERSION_TRADUCTION_CHATBOT): self._charger_traduction_chatbot(),
+            ("chatbot", "memoire", VERSION_MEMOIRE_CHATBOT): self._charger_memoire_chatbot(),
+            ("chatbot", "exercice", VERSION_EXERCICE_CHATBOT): self._charger_exercice_chatbot(),
             (
                 "correction",
                 "reponse-libre",
                 VERSION_CORRECTION_REPONSE_LIBRE,
             ): self._charger_correction_reponse_libre(),
             ("bilan", "session", VERSION_BILAN_SESSION): self._charger_bilan_session(),
+            (
+                "recommandation",
+                "actions",
+                VERSION_ACTIONS_RECOMMANDATION,
+            ): self._charger_actions_recommandation(),
         }
 
     def definition(self, agent: str, tache: str, version: str) -> tuple[str, str]:
@@ -140,6 +198,127 @@ class RegistrePrompts:
             max_tokens=definition.max_tokens,
         )
 
+    def rendre_conversation_chatbot_v2(
+        self,
+        variables: VariablesConversationChatbotV2,
+        *,
+        version: str = VERSION_CONVERSATION_CHATBOT_V2,
+    ) -> PromptRendu:
+        """Rendre le prompt 1.3.0 : même réponse, avec CECRL et phase Assimil en contexte."""
+        definition = self._definitions.get(("chatbot", "conversation", version))
+        if definition is None:
+            raise ErreurPromptIntrouvable("La version du prompt de conversation du chatbot est introuvable.")
+
+        donnees = variables.model_dump(mode="json")
+        valeurs = {nom: _json_prompt(donnees[nom]) for nom in _VARIABLES_TEMPLATE_CHATBOT_V2}
+        contenu_utilisateur = definition.template_utilisateur.substitute(valeurs)
+        return PromptRendu(
+            messages=(
+                MessageLLM(role="system", contenu=definition.systeme),
+                MessageLLM(role="user", contenu=contenu_utilisateur),
+            ),
+            version_prompt=definition.version_prompt,
+            empreinte_prompt=definition.empreinte_prompt,
+            temperature=definition.temperature,
+            max_tokens=definition.max_tokens,
+        )
+
+    def rendre_correction_chatbot(
+        self,
+        variables: VariablesCorrectionChatbot,
+        *,
+        version: str = VERSION_CORRECTION_CHATBOT,
+    ) -> PromptRendu:
+        """Rendre le prompt de correction en marge du chat (JSON strict)."""
+        definition = self._definitions.get(("chatbot", "correction", version))
+        if definition is None:
+            raise ErreurPromptIntrouvable("La version du prompt de correction du chatbot est introuvable.")
+
+        donnees = variables.model_dump(mode="json")
+        valeurs = {nom: _json_prompt(donnees[nom]) for nom in _VARIABLES_TEMPLATE_CORRECTION_CHATBOT}
+        return PromptRendu(
+            messages=(
+                MessageLLM(role="system", contenu=definition.systeme),
+                MessageLLM(role="user", contenu=definition.template_utilisateur.substitute(valeurs)),
+            ),
+            version_prompt=definition.version_prompt,
+            empreinte_prompt=definition.empreinte_prompt,
+            temperature=definition.temperature,
+            max_tokens=definition.max_tokens,
+        )
+
+    def rendre_traduction_chatbot(
+        self,
+        variables: VariablesTraductionChatbot,
+        *,
+        version: str = VERSION_TRADUCTION_CHATBOT,
+    ) -> PromptRendu:
+        """Rendre le prompt de traduction vers le français d'une réponse de l'assistant."""
+        definition = self._definitions.get(("chatbot", "traduction", version))
+        if definition is None:
+            raise ErreurPromptIntrouvable("La version du prompt de traduction du chatbot est introuvable.")
+
+        donnees = variables.model_dump(mode="json")
+        valeurs = {nom: _json_prompt(donnees[nom]) for nom in _VARIABLES_TEMPLATE_TRADUCTION_CHATBOT}
+        return PromptRendu(
+            messages=(
+                MessageLLM(role="system", contenu=definition.systeme),
+                MessageLLM(role="user", contenu=definition.template_utilisateur.substitute(valeurs)),
+            ),
+            version_prompt=definition.version_prompt,
+            empreinte_prompt=definition.empreinte_prompt,
+            temperature=definition.temperature,
+            max_tokens=definition.max_tokens,
+        )
+
+    def rendre_memoire_chatbot(
+        self,
+        variables: VariablesMemoireChatbot,
+        *,
+        version: str = VERSION_MEMOIRE_CHATBOT,
+    ) -> PromptRendu:
+        """Rendre le prompt de synthèse de fin de session (JSON strict)."""
+        definition = self._definitions.get(("chatbot", "memoire", version))
+        if definition is None:
+            raise ErreurPromptIntrouvable("La version du prompt de mémoire du chatbot est introuvable.")
+
+        donnees = variables.model_dump(mode="json")
+        valeurs = {nom: _json_prompt(donnees[nom]) for nom in _VARIABLES_TEMPLATE_MEMOIRE_CHATBOT}
+        return PromptRendu(
+            messages=(
+                MessageLLM(role="system", contenu=definition.systeme),
+                MessageLLM(role="user", contenu=definition.template_utilisateur.substitute(valeurs)),
+            ),
+            version_prompt=definition.version_prompt,
+            empreinte_prompt=definition.empreinte_prompt,
+            temperature=definition.temperature,
+            max_tokens=definition.max_tokens,
+        )
+
+    def rendre_exercice_chatbot(
+        self,
+        variables: VariablesExerciceChatbot,
+        *,
+        version: str = VERSION_EXERCICE_CHATBOT,
+    ) -> PromptRendu:
+        """Rendre le prompt d'exercice ciblé à partir d'une erreur et d'un descripteur CECRL/HSK."""
+        definition = self._definitions.get(("chatbot", "exercice", version))
+        if definition is None:
+            raise ErreurPromptIntrouvable("La version du prompt d'exercice du chatbot est introuvable.")
+
+        donnees = variables.model_dump(mode="json")
+        valeurs = {nom: _json_prompt(donnees[nom]) for nom in _VARIABLES_TEMPLATE_EXERCICE_CHATBOT}
+        return PromptRendu(
+            messages=(
+                MessageLLM(role="system", contenu=definition.systeme),
+                MessageLLM(role="user", contenu=definition.template_utilisateur.substitute(valeurs)),
+            ),
+            version_prompt=definition.version_prompt,
+            empreinte_prompt=definition.empreinte_prompt,
+            temperature=definition.temperature,
+            max_tokens=definition.max_tokens,
+        )
+
     def rendre_correction_reponse_libre(
         self,
         variables: VariablesCorrectionReponseLibre,
@@ -163,6 +342,41 @@ class RegistrePrompts:
             temperature=definition.temperature,
             max_tokens=definition.max_tokens,
         )
+
+    def rendre_actions_recommandation(
+        self,
+        variables: VariablesRecommandation,
+        *,
+        version: str = VERSION_ACTIONS_RECOMMANDATION,
+    ) -> PromptRendu:
+        """Rendre le prompt d'actions de recommandation à partir de variables validées."""
+        definition = self._definitions.get(("recommandation", "actions", version))
+        if definition is None:
+            raise ErreurPromptIntrouvable("La version du prompt d'actions de recommandation est introuvable.")
+
+        donnees = variables.model_dump(mode="json")
+        valeurs = {nom: _json_prompt(donnees[nom]) for nom in _VARIABLES_TEMPLATE_RECOMMANDATION}
+        return PromptRendu(
+            messages=(
+                MessageLLM(role="system", contenu=definition.systeme),
+                MessageLLM(role="user", contenu=definition.template_utilisateur.substitute(valeurs)),
+            ),
+            version_prompt=definition.version_prompt,
+            empreinte_prompt=definition.empreinte_prompt,
+            temperature=definition.temperature,
+            max_tokens=definition.max_tokens,
+        )
+
+    def identite_actions_recommandation(
+        self,
+        *,
+        version: str = VERSION_ACTIONS_RECOMMANDATION,
+    ) -> tuple[str, str]:
+        """Retourner ``(version_prompt, empreinte_prompt)`` publiés pour la définition de l'agent."""
+        definition = self._definitions.get(("recommandation", "actions", version))
+        if definition is None:
+            raise ErreurPromptIntrouvable("La version du prompt d'actions de recommandation est introuvable.")
+        return definition.version_prompt, definition.empreinte_prompt
 
     def rendre_evaluation_diagnostic(
         self,
@@ -228,6 +442,24 @@ class RegistrePrompts:
             raise ErreurPromptIntrouvable("La version du prompt d'évaluation diagnostic est introuvable.")
         return definition
 
+    def _charger_actions_recommandation(self) -> _DefinitionPrompt:
+        nom = f"actions@{VERSION_ACTIONS_RECOMMANDATION}"
+        repertoire = self._repertoire / "recommandation"
+        systeme = self._lire(repertoire / f"{nom}.systeme.md")
+        texte_utilisateur = self._lire(repertoire / f"{nom}.utilisateur.md")
+        template = _valider_template(texte_utilisateur, _VARIABLES_TEMPLATE_RECOMMANDATION)
+
+        empreinte = hashlib.sha256(b"\0".join((systeme.encode("utf-8"), texte_utilisateur.encode("utf-8"))))
+        return _DefinitionPrompt(
+            version_prompt=f"recommandation/actions@{VERSION_ACTIONS_RECOMMANDATION}",
+            systeme=systeme.strip(),
+            template_utilisateur=template,
+            exemples=(),
+            empreinte_prompt=f"sha256:{empreinte.hexdigest()}",
+            temperature=0.2,
+            max_tokens=MAX_TOKENS_JSON,
+        )
+
     def _charger_evaluation_diagnostic(self) -> _DefinitionPrompt:
         nom = f"evaluation@{VERSION_EVALUATION_DIAGNOSTIC}"
         repertoire = self._repertoire / "diagnostic"
@@ -253,7 +485,44 @@ class RegistrePrompts:
             exemples=exemples,
             empreinte_prompt=f"sha256:{empreinte}",
             temperature=0.2,
-            max_tokens=900,
+            max_tokens=MAX_TOKENS_JSON,
+        )
+
+    def _charger_evaluation_positionnement(self) -> _DefinitionPrompt:
+        """Charger la version 1.2.0 du prompt : mêmes variables, faits enrichis et sortie avec statut."""
+        nom = f"evaluation@{VERSION_EVALUATION_POSITIONNEMENT}"
+        repertoire = self._repertoire / "diagnostic"
+        systeme = self._lire(repertoire / f"{nom}.systeme.md")
+        texte_utilisateur = self._lire(repertoire / f"{nom}.utilisateur.md")
+        texte_exemples = self._lire(repertoire / f"{nom}.jsonl")
+        template = _valider_template(texte_utilisateur)
+        exemples: list[ExempleFewShotPositionnement] = []
+        try:
+            for ligne in texte_exemples.splitlines():
+                if ligne.strip():
+                    exemples.append(ExempleFewShotPositionnement.model_validate_json(ligne))
+        except (ValueError, TypeError):
+            raise ErreurRegistre("Le fichier few-shot positionnement contient un exemple invalide.") from None
+        if not exemples or len(exemples) > _NOMBRE_EXEMPLES_MAX:
+            raise ErreurRegistre(f"Le fichier few-shot doit contenir de 1 à {_NOMBRE_EXEMPLES_MAX} exemples valides.")
+
+        empreinte = hashlib.sha256(
+            b"\0".join(
+                (
+                    systeme.encode("utf-8"),
+                    texte_utilisateur.encode("utf-8"),
+                    texte_exemples.encode("utf-8"),
+                )
+            )
+        ).hexdigest()
+        return _DefinitionPrompt(
+            version_prompt=f"diagnostic/evaluation@{VERSION_EVALUATION_POSITIONNEMENT}",
+            systeme=systeme.strip(),
+            template_utilisateur=template,
+            exemples=tuple(exemples),
+            empreinte_prompt=f"sha256:{empreinte}",
+            temperature=0.2,
+            max_tokens=MAX_TOKENS_JSON,
         )
 
     def _charger_conversation_chatbot(self) -> _DefinitionPrompt:
@@ -272,6 +541,43 @@ class RegistrePrompts:
             exemples=(),
             empreinte_prompt=f"sha256:{empreinte.hexdigest()}",
             temperature=0.5,
+            # La traduction et l'explication françaises s'ajoutent à la réponse et aux corrections en marge.
+            max_tokens=MAX_TOKENS_JSON,
+        )
+
+    def _charger_conversation_chatbot_v2(self) -> _DefinitionPrompt:
+        nom = f"conversation@{VERSION_CONVERSATION_CHATBOT_V2}"
+        repertoire = self._repertoire / "chatbot"
+        systeme = self._lire(repertoire / f"{nom}.systeme.md")
+        texte_utilisateur = self._lire(repertoire / f"{nom}.utilisateur.md")
+        template = _valider_template(texte_utilisateur, _VARIABLES_TEMPLATE_CHATBOT_V2)
+
+        empreinte = hashlib.sha256(b"\0".join((systeme.encode("utf-8"), texte_utilisateur.encode("utf-8"))))
+        return _DefinitionPrompt(
+            version_prompt=f"chatbot/conversation@{VERSION_CONVERSATION_CHATBOT_V2}",
+            systeme=systeme.strip(),
+            template_utilisateur=template,
+            exemples=(),
+            empreinte_prompt=f"sha256:{empreinte.hexdigest()}",
+            temperature=0.5,
+            max_tokens=MAX_TOKENS_JSON,
+        )
+
+    def _charger_correction_chatbot(self) -> _DefinitionPrompt:
+        nom = f"correction@{VERSION_CORRECTION_CHATBOT}"
+        repertoire = self._repertoire / "chatbot"
+        systeme = self._lire(repertoire / f"{nom}.systeme.md")
+        texte_utilisateur = self._lire(repertoire / f"{nom}.utilisateur.md")
+        template = _valider_template(texte_utilisateur, _VARIABLES_TEMPLATE_CORRECTION_CHATBOT)
+
+        empreinte = hashlib.sha256(b"\0".join((systeme.encode("utf-8"), texte_utilisateur.encode("utf-8"))))
+        return _DefinitionPrompt(
+            version_prompt=f"chatbot/correction@{VERSION_CORRECTION_CHATBOT}",
+            systeme=systeme.strip(),
+            template_utilisateur=template,
+            exemples=(),
+            empreinte_prompt=f"sha256:{empreinte.hexdigest()}",
+            temperature=0.2,
             max_tokens=600,
         )
 
@@ -294,6 +600,60 @@ class RegistrePrompts:
             max_tokens=900,
         )
 
+    def _charger_traduction_chatbot(self) -> _DefinitionPrompt:
+        nom = f"traduction@{VERSION_TRADUCTION_CHATBOT}"
+        repertoire = self._repertoire / "chatbot"
+        systeme = self._lire(repertoire / f"{nom}.systeme.md")
+        texte_utilisateur = self._lire(repertoire / f"{nom}.utilisateur.md")
+        template = _valider_template(texte_utilisateur, _VARIABLES_TEMPLATE_TRADUCTION_CHATBOT)
+
+        empreinte = hashlib.sha256(b"\0".join((systeme.encode("utf-8"), texte_utilisateur.encode("utf-8"))))
+        return _DefinitionPrompt(
+            version_prompt=f"chatbot/traduction@{VERSION_TRADUCTION_CHATBOT}",
+            systeme=systeme.strip(),
+            template_utilisateur=template,
+            exemples=(),
+            empreinte_prompt=f"sha256:{empreinte.hexdigest()}",
+            temperature=0.2,
+            max_tokens=MAX_TOKENS_JSON,
+        )
+
+    def _charger_memoire_chatbot(self) -> _DefinitionPrompt:
+        nom = f"memoire@{VERSION_MEMOIRE_CHATBOT}"
+        repertoire = self._repertoire / "chatbot"
+        systeme = self._lire(repertoire / f"{nom}.systeme.md")
+        texte_utilisateur = self._lire(repertoire / f"{nom}.utilisateur.md")
+        template = _valider_template(texte_utilisateur, _VARIABLES_TEMPLATE_MEMOIRE_CHATBOT)
+
+        empreinte = hashlib.sha256(b"\0".join((systeme.encode("utf-8"), texte_utilisateur.encode("utf-8"))))
+        return _DefinitionPrompt(
+            version_prompt=f"chatbot/memoire@{VERSION_MEMOIRE_CHATBOT}",
+            systeme=systeme.strip(),
+            template_utilisateur=template,
+            exemples=(),
+            empreinte_prompt=f"sha256:{empreinte.hexdigest()}",
+            temperature=0.1,
+            max_tokens=MAX_TOKENS_JSON,
+        )
+
+    def _charger_exercice_chatbot(self) -> _DefinitionPrompt:
+        nom = f"exercice@{VERSION_EXERCICE_CHATBOT}"
+        repertoire = self._repertoire / "chatbot"
+        systeme = self._lire(repertoire / f"{nom}.systeme.md")
+        texte_utilisateur = self._lire(repertoire / f"{nom}.utilisateur.md")
+        template = _valider_template(texte_utilisateur, _VARIABLES_TEMPLATE_EXERCICE_CHATBOT)
+
+        empreinte = hashlib.sha256(b"\0".join((systeme.encode("utf-8"), texte_utilisateur.encode("utf-8"))))
+        return _DefinitionPrompt(
+            version_prompt=f"chatbot/exercice@{VERSION_EXERCICE_CHATBOT}",
+            systeme=systeme.strip(),
+            template_utilisateur=template,
+            exemples=(),
+            empreinte_prompt=f"sha256:{empreinte.hexdigest()}",
+            temperature=0.3,
+            max_tokens=MAX_TOKENS_JSON,
+        )
+
     def _charger_correction_reponse_libre(self) -> _DefinitionPrompt:
         nom = f"reponse-libre@{VERSION_CORRECTION_REPONSE_LIBRE}"
         repertoire = self._repertoire / "correction"
@@ -311,7 +671,7 @@ class RegistrePrompts:
             exemples=(),
             empreinte_prompt=f"sha256:{empreinte.hexdigest()}",
             temperature=0.2,
-            max_tokens=1500,
+            max_tokens=MAX_TOKENS_JSON_LONG,
         )
 
     @staticmethod

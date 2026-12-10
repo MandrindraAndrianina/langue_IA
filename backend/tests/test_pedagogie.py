@@ -1,9 +1,10 @@
-"""Langues et niveaux : /langues, /niveaux et l'association LangueNiveau."""
+"""Langues et niveaux : /langues, /niveaux, l'association LangueNiveau et les certifications des langues."""
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from app.models import Langue
+from app.models import Certification, Langue
 from tests.conftest import creer_utilisateur, entete
+from tests.fabriques_ateliers import creer_formateur
 
 
 def ids_niveaux(client, en_tete, *codes):
@@ -56,21 +57,43 @@ class TestLangues:
     def test_cree_une_langue_avec_ses_niveaux(self, client, admin_entete):
         ids = ids_niveaux(client, admin_entete, "A1", "A2")
         reponse = client.post(
-            "/api/v1/langues", headers=admin_entete, json={"libelle": "Swahili", "code": "SW", "id_niveaux": ids}
+            "/api/v1/langues",
+            headers=admin_entete,
+            json={
+                "libelle": "Swahili",
+                "code": "SW",
+                "id_niveaux": ids,
+                "certifications": [" Kiswahili  Test ", "KPT"],
+            },
         )
         assert reponse.status_code == 201, reponse.text
         assert reponse.json()["code"] == "sw"
         assert sorted(n["code"] for n in reponse.json()["niveaux"]) == ["A1", "A2"]
+        # Espaces normalisés, triées par libellé
+        assert [c["libelle"] for c in reponse.json()["certifications"]] == ["KPT", "Kiswahili Test"]
 
     def test_erreurs_de_creation(self, client, admin_entete):
         ids = ids_niveaux(client, admin_entete, "A1")
-        base = {"libelle": "Swahili", "code": "sw", "id_niveaux": ids}
+        base = {"libelle": "Swahili", "code": "sw", "id_niveaux": ids, "certifications": ["KPT"]}
         assert client.post("/api/v1/langues", headers=admin_entete, json={**base, "code": "fr"}).status_code == 409
         assert client.post("/api/v1/langues", headers=admin_entete, json={**base, "id_niveaux": []}).status_code == 422
         assert (
             client.post("/api/v1/langues", headers=admin_entete, json={**base, "id_niveaux": [9999]}).status_code == 422
         )
         assert client.post("/api/v1/langues", headers=admin_entete, json={**base, "code": "s"}).status_code == 422
+        # Certifications : au moins une, libellé non vide, 100 caractères au plus
+        sans = {cle: valeur for cle, valeur in base.items() if cle != "certifications"}
+        assert client.post("/api/v1/langues", headers=admin_entete, json=sans).status_code == 422
+        for certifications, message in [
+            ([], "au moins une certification"),
+            (["  "], "est requis"),
+            (["x" * 101], "100 caractères"),
+        ]:
+            reponse = client.post(
+                "/api/v1/langues", headers=admin_entete, json={**base, "certifications": certifications}
+            )
+            assert reponse.status_code == 422, certifications
+            assert message in reponse.json()["detail"][0]["msg"]
 
     def test_id_niveaux_remplace_toute_la_liste(self, client, db, admin_entete):
         allemand = db.scalar(select(Langue).where(Langue.code == "de"))
@@ -82,6 +105,9 @@ class TestLangues:
     def test_supprime_une_langue_inutilisee_et_refuse_une_langue_suivie(self, client, db, admin_entete):
         langues = {langue.code: langue.id_langue for langue in db.scalars(select(Langue))}
         assert client.delete(f"/api/v1/langues/{langues['it']}", headers=admin_entete).status_code == 204
+        # Ses certifications sont supprimées avec elle
+        restantes = select(func.count()).select_from(Certification).where(Certification.id_langue == langues["it"])
+        assert db.scalar(restantes) == 0
 
         inscription = {
             "prenom": "Rova", "nom": "RAKOTO", "email": "rova@exemple.com", "mot_de_passe": "Langue2026",
@@ -90,3 +116,63 @@ class TestLangues:
         assert client.post("/api/v1/auth/register", json=inscription).status_code == 201
         assert client.delete(f"/api/v1/langues/{langues['de']}", headers=admin_entete).status_code == 409
         assert client.delete("/api/v1/langues/9999", headers=admin_entete).status_code == 404
+
+    def test_refuse_de_supprimer_la_langue_d_un_formateur(self, client, db, admin_entete):
+        creer_formateur(db, code_langue="it")
+        italien = db.scalar(select(Langue).where(Langue.code == "it"))
+        assert client.delete(f"/api/v1/langues/{italien.id_langue}", headers=admin_entete).status_code == 409
+
+
+class TestCertifications:
+    """Langue 1 — 0..* Certification : renvoyées par /langues, remplacées par PATCH."""
+
+    def test_le_referentiel_associe_ses_certifications_a_chaque_langue(self, client, admin_entete):
+        corps = client.get("/api/v1/langues", headers=admin_entete).json()
+        certifications = {lg["code"]: [c["libelle"] for c in lg["certifications"]] for lg in corps["items"]}
+        assert certifications["fr"] == ["DALF", "DELF", "TCF"]
+        assert certifications["zh"] == ["HSK"]
+        assert all(certifications.values())
+
+    def test_patch_remplace_la_liste_et_garde_les_identifiants_existants(self, client, db, admin_entete):
+        francais = db.scalar(select(Langue).where(Langue.code == "fr"))
+        ids = {c["libelle"]: c["id_certification"] for c in _langue(client, admin_entete, "fr")["certifications"]}
+
+        reponse = client.patch(
+            f"/api/v1/langues/{francais.id_langue}",
+            headers=admin_entete,
+            json={"certifications": ["delf", "DELF Pro", "Delf"]},
+        )
+        assert reponse.status_code == 200, reponse.text
+        apres = reponse.json()["certifications"]
+        # « delf » retrouve « DELF » (casse ignorée) : même ligne, libellé conservé ; doublon fusionné
+        assert apres == [
+            {"id_certification": ids["DELF"], "libelle": "DELF"},
+            {"id_certification": apres[1]["id_certification"], "libelle": "DELF Pro"},
+        ]
+        assert apres[1]["id_certification"] not in ids.values()
+        # DALF et TCF ont été supprimées
+        assert (
+            db.scalar(
+                select(func.count()).select_from(Certification).where(Certification.id_langue == francais.id_langue)
+            )
+            == 2
+        )
+
+    def test_patch_sans_certifications_les_conserve(self, client, db, admin_entete):
+        allemand = db.scalar(select(Langue).where(Langue.code == "de"))
+        reponse = client.patch(
+            f"/api/v1/langues/{allemand.id_langue}", headers=admin_entete, json={"libelle": "Deutsch"}
+        )
+        assert [c["libelle"] for c in reponse.json()["certifications"]] == ["Goethe-Zertifikat", "TestDaF"]
+
+    def test_patch_refuse_une_liste_vide(self, client, db, admin_entete):
+        allemand = db.scalar(select(Langue).where(Langue.code == "de"))
+        reponse = client.patch(
+            f"/api/v1/langues/{allemand.id_langue}", headers=admin_entete, json={"certifications": []}
+        )
+        assert reponse.status_code == 422
+
+
+def _langue(client, en_tete, code):
+    corps = client.get("/api/v1/langues", headers=en_tete, params={"search": code}).json()
+    return next(langue for langue in corps["items"] if langue["code"] == code)

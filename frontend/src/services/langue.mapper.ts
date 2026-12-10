@@ -1,4 +1,4 @@
-import type { LangueAvecNiveaux, LangueGeree } from "@/types/langue";
+import type { Certification, LangueAvecNiveaux, LangueGeree } from "@/types/langue";
 import { toNiveau, type NiveauDto } from "./niveau.mapper";
 
 /* Classe « Langue » (paquetage Pédagogie) au format de l'API, partagée par les services qui la renvoient. */
@@ -15,12 +15,24 @@ export const toLangue = (dto: LangueDto): LangueGeree => ({
   libelle: dto.libelle,
 });
 
-/** Langue et ses niveaux (association LangueNiveau). */
+export interface CertificationDto {
+  id_certification: number;
+  libelle: string;
+}
+
+const toCertification = (dto: CertificationDto): Certification => ({
+  idCertification: dto.id_certification,
+  libelle: dto.libelle,
+});
+
+/** Langue, ses niveaux (association LangueNiveau) et ses certifications. */
 export interface LangueAvecNiveauxDto extends LangueDto {
   niveaux: NiveauDto[];
+  certifications: CertificationDto[];
 }
 
 export const toLangueAvecNiveaux = (dto: LangueAvecNiveauxDto): LangueAvecNiveaux => ({
   ...toLangue(dto),
   niveaux: dto.niveaux.map(toNiveau),
+  certifications: dto.certifications.map(toCertification).sort((a, b) => a.libelle.localeCompare(b.libelle, "fr")),
 });

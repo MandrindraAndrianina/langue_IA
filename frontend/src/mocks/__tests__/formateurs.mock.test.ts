@@ -9,7 +9,7 @@ const NOUVEAU = {
   telephone: null,
   typeContrat: "CDD" as const,
   certifications: null,
-  idLangues: [3, 1],
+  idLangue: 3,
 };
 
 describe("formateursMock", () => {
@@ -23,16 +23,22 @@ describe("formateursMock", () => {
   it("crée, modifie puis désactive un formateur", async () => {
     const cree = await formateursMock.creer(NOUVEAU);
     expect(cree).toMatchObject({ role: "FORMATEUR", statut: "ACTIF", typeContrat: "CDD" });
-    // Langues triées par désignation
-    expect(cree.languesEnseignees.map((l) => l.libelle)).toEqual(["Français", "Mandarin"]);
+    // Une seule langue enseignée
+    expect(cree.langueEnseignee).toEqual({ idLangue: 3, code: "zh", libelle: "Mandarin" });
 
-    const modifie = await formateursMock.modifier(cree.idUser, { typeContrat: "CDI", idLangues: [2] });
+    const modifie = await formateursMock.modifier(cree.idUser, { typeContrat: "CDI", idLangue: 2 });
     expect(modifie.typeContrat).toBe("CDI");
-    expect(modifie.languesEnseignees.map((l) => l.code)).toEqual(["en"]);
+    expect(modifie.langueEnseignee?.code).toBe("en");
     expect(modifie.prenom).toBe("Lova");
 
     const desactive = await formateursMock.modifier(cree.idUser, { statut: "INACTIF" });
     expect(desactive.statut).toBe("INACTIF");
+  });
+
+  it("chaque formateur enseigne une seule langue ; un compte devenu formateur n'en a pas encore", async () => {
+    const { items } = await formateursMock.lister(TOUS);
+    expect(items.find((f) => f.email === "formateur@digitheque.mg")?.langueEnseignee?.code).toBe("fr");
+    expect(items.find((f) => f.nom === "RAJAONA")?.langueEnseignee).toBeNull();
   });
 
   it("refuse un e-mail déjà utilisé (409)", async () => {

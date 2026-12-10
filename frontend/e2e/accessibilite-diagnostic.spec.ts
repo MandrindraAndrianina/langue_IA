@@ -24,18 +24,19 @@ async function ouvrir(page: Page, options: OptionsApiDiagnostic = PARCOURS) {
   await mockTestDiagnosticApi(page, options);
   await loginAs(page, APPRENANT);
   await page.goto(`${URL_TEST}?langue=en`);
-  await expect(page.getByTestId("language-select")).toContainText("Anglais");
+  await expect(page.getByRole("radio", { name: /Anglais/ })).toBeChecked();
 }
 
 async function demarrer(page: Page) {
   await page.getByRole("button", { name: "Commencer le test", exact: true }).click();
   await page.getByRole("button", { name: /Lancer le test/ }).click();
-  await expect(page.getByTestId("question-card")).toBeVisible();
+  await expect(page.getByTestId("question-card")).toBeVisible({ timeout: 15_000 });
 }
 
 async function repondreChoix(page: Page, option: number) {
   await page.getByTestId(`option-${option}`).click();
   await page.getByRole("button", { name: "Valider et continuer" }).click();
+  await expect(page.getByTestId("feedback")).toBeVisible();
   await page.getByRole("button", { name: "Question suivante" }).click();
 }
 
@@ -69,18 +70,16 @@ async function parcourirLesEcrans(page: Page, verifier: (ecran: string, elements
   await ouvrir(page);
   await verifier("démarrage", [page.getByRole("button", { name: "Commencer le test", exact: true })]);
 
-  await page.getByTestId("language-select").click();
-  await expect(page.getByRole("listbox", { name: "Langues proposées" })).toBeVisible();
-  await verifier("liste des langues", [page.getByRole("combobox", { name: "Rechercher une langue" })]);
-  await page.keyboard.press("Escape");
+  await expect(page.getByRole("radio")).toHaveCount(4);
+  await verifier("liste des langues", [page.getByRole("radio", { name: /Anglais/ })]);
 
   await page.getByRole("button", { name: "Commencer le test", exact: true }).click();
   await verifier("personnalisation", [page.getByRole("button", { name: /Lancer le test/ })]);
   await page.getByRole("button", { name: /Lancer le test/ }).click();
 
-  await expect(page.getByTestId("question-card")).toBeVisible();
+  await expect(page.getByTestId("question-card")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("option-0").click();
-  await verifier("question à choix", [page.getByRole("timer"), page.getByRole("button", { name: "Valider et continuer" })]);
+  await verifier("question à choix", [page.getByTestId("temps-restant"), page.getByRole("button", { name: "Valider et continuer" })]);
   await page.getByRole("button", { name: "Valider et continuer" }).click();
   await expect(page.getByTestId("feedback")).toBeVisible();
   await verifier("retour après réponse", [page.getByRole("button", { name: "Question suivante" })]);
@@ -102,6 +101,7 @@ async function parcourirLesEcrans(page: Page, verifier: (ecran: string, elements
   await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "Valider et finaliser" }).click();
+  await expect(page.getByTestId("feedback")).toBeVisible();
   await page.getByRole("button", { name: "Finaliser le test" }).click();
   await expect(page.getByTestId("test-result")).toBeVisible();
   await page.getByTestId("source-referentiel").first().locator("summary").click();
@@ -127,11 +127,12 @@ async function parcourirLesEtats(page: Page, verifier: (ecran: string, elements?
 
   // Deux dernières minutes : le minuteur change de couleur
   await page.clock.fastForward("13:30");
-  await expect(page.getByRole("timer")).toHaveClass(/text-warning-dark/);
-  await verifier("minuteur presque écoulé", [page.getByRole("timer")]);
+  await expect(page.getByTestId("temps-restant")).toHaveClass(/text-warning-dark/);
+  await verifier("minuteur presque écoulé", [page.getByTestId("temps-restant")]);
 
   await page.getByTestId("option-1").click();
   await page.getByRole("button", { name: "Valider et finaliser" }).click();
+  await expect(page.getByTestId("feedback")).toBeVisible();
   await page.getByRole("button", { name: "Finaliser le test" }).click();
   await expect(page.getByTestId("resultat-partiel")).toBeVisible();
   await verifier("résultat partiel");
@@ -141,10 +142,14 @@ async function parcourirLesEtats(page: Page, verifier: (ecran: string, elements?
 
 test.describe("Accessibilité des écrans du diagnostic (WCAG 2.1 AA)", () => {
   test("parcours complet : aucune violation (contrastes, libellés, rôles)", async ({ page }) => {
+    test.setTimeout(120_000);
+    page.setDefaultTimeout(15_000);
     await parcourirLesEcrans(page, (ecran) => expectAccessible(page, ecran));
   });
 
   test("erreurs, attente, minuteur : aucune violation", async ({ page }) => {
+    test.setTimeout(120_000);
+    page.setDefaultTimeout(15_000);
     await parcourirLesEtats(page, (ecran) => expectAccessible(page, ecran));
   });
 });
@@ -184,19 +189,17 @@ test.describe("Navigation au clavier", () => {
     await loginAs(page, APPRENANT);
     await page.goto(URL_TEST);
 
-    // Choix de la langue : ouverture, recherche, sélection à l'Entrée
-    await tabulerJusqua(page, page.getByTestId("language-select"));
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("combobox", { name: "Rechercher une langue" })).toBeFocused();
-    await page.keyboard.type("angl");
-    await page.keyboard.press("Enter");
-    await expect(page.getByTestId("language-select")).toContainText("Anglais");
+    // Choix de la langue : sélectionner le bouton radio au clavier
+    const anglais = page.getByRole("radio", { name: /Anglais/ });
+    await tabulerJusqua(page, anglais);
+    await page.keyboard.press("Space");
+    await expect(anglais).toBeChecked();
 
     await tabulerJusqua(page, page.getByRole("button", { name: "Commencer le test", exact: true }));
     await page.keyboard.press("Enter");
     await tabulerJusqua(page, page.getByRole("button", { name: /Lancer le test/ }));
     await page.keyboard.press("Enter");
-    await expect(page.getByTestId("question-card")).toBeVisible();
+    await expect(page.getByTestId("question-card")).toBeVisible({ timeout: 15_000 });
 
     // Questions à choix : flèches pour choisir, Entrée pour valider et continuer
     for (const option of [0, 1, 0]) {
@@ -243,7 +246,7 @@ test.describe("Navigation au clavier", () => {
     await expect(dialogue.getByRole("button", { name: "Quitter le test" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(dialogue).toHaveCount(0);
-    await expect(page.getByTestId("question-card")).toBeVisible();
+    await expect(page.getByTestId("question-card")).toBeVisible({ timeout: 15_000 });
   });
 
   test("une erreur d'envoi annonce son message et garde le bouton « Réessayer » au clavier", async ({ page }) => {

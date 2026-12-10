@@ -1,5 +1,6 @@
 import { ApiError, HTTP_STATUS } from "@/lib/api-client";
-import type { LangueAvecNiveaux, LangueGeree, LanguePayload, LanguesFiltres } from "@/types/langue";
+import { normaliserEspaces } from "@/lib/saisie";
+import type { Certification, LangueAvecNiveaux, LangueGeree, LanguePayload, LanguesFiltres } from "@/types/langue";
 import type { Paginated } from "@/types/pagination";
 import { delay } from "./delay";
 import { niveauxParIds } from "./niveaux.mock";
@@ -34,9 +35,40 @@ const NIVEAUX_PAR_LANGUE = new Map<number, number[]>([
   [5, [1, 2, 3, 4]],
 ]);
 
+/** Certifications par langue (Langue 1 — 0..* Certification) ; les autres langues n'en ont pas encore. */
+let prochainIdCertification = 1;
+const certifications = (...libelles: string[]): Certification[] =>
+  libelles.map((libelle) => ({ idCertification: prochainIdCertification++, libelle }));
+const CERTIFICATIONS_PAR_LANGUE = new Map<number, Certification[]>([
+  [1, certifications("DALF", "DELF", "TCF")],
+  [2, certifications("Cambridge English", "IELTS", "TOEFL", "TOEIC")],
+  [3, certifications("HSK")],
+  [4, certifications("CELI", "CILS")],
+  [5, certifications("Goethe-Zertifikat", "TestDaF")],
+]);
+
+/** Libellé sans espaces en trop, comparé sans tenir compte de la casse (comme le backend). */
+const cle = (libelle: string) => normaliserEspaces(libelle).toLocaleLowerCase("fr");
+
+/** Remplace la liste : un libellé déjà présent garde son identifiant, les doublons sont fusionnés. */
+function remplacerCertifications(idLangue: number, libelles: string[]) {
+  const actuelles = new Map((CERTIFICATIONS_PAR_LANGUE.get(idLangue) ?? []).map((c) => [cle(c.libelle), c]));
+  const suivantes = new Map<string, Certification>();
+  for (const libelle of libelles) {
+    const nettoye = normaliserEspaces(libelle);
+    if (!suivantes.has(cle(nettoye))) {
+      suivantes.set(cle(nettoye), actuelles.get(cle(nettoye)) ?? { idCertification: prochainIdCertification++, libelle: nettoye });
+    }
+  }
+  CERTIFICATIONS_PAR_LANGUE.set(idLangue, [...suivantes.values()]);
+}
+
 const avecNiveaux = (langue: LangueGeree): LangueAvecNiveaux => ({
   ...langue,
   niveaux: niveauxParIds(NIVEAUX_PAR_LANGUE.get(langue.idLangue) ?? []),
+  certifications: [...(CERTIFICATIONS_PAR_LANGUE.get(langue.idLangue) ?? [])].sort((a, b) =>
+    a.libelle.localeCompare(b.libelle, "fr"),
+  ),
 });
 
 /** Langues du catalogue simulé, dans l'ordre des identifiants donnés (inconnus ignorés). */
@@ -67,22 +99,24 @@ export const languesMock = {
     return { items: resultats.slice((page - 1) * taille, page * taille).map(avecNiveaux), total: resultats.length, page, taille };
   },
 
-  async creer({ idNiveaux, ...champs }: Required<LanguePayload>): Promise<LangueAvecNiveaux> {
+  async creer({ idNiveaux, certifications: libelles, ...champs }: Required<LanguePayload>): Promise<LangueAvecNiveaux> {
     await delay(500);
     verifierCodeLibre(champs.code);
     const langue: LangueGeree = { idLangue: prochainId++, ...champs };
     LANGUES.push(langue);
     NIVEAUX_PAR_LANGUE.set(langue.idLangue, idNiveaux);
+    remplacerCertifications(langue.idLangue, libelles);
     return avecNiveaux(langue);
   },
 
-  async modifier(idLangue: number, { idNiveaux, ...champs }: LanguePayload): Promise<LangueAvecNiveaux> {
+  async modifier(idLangue: number, { idNiveaux, certifications: libelles, ...champs }: LanguePayload): Promise<LangueAvecNiveaux> {
     await delay(500);
     const index = trouver(idLangue);
     verifierCodeLibre(champs.code, idLangue);
     const changements = Object.fromEntries(Object.entries(champs).filter(([, v]) => v !== undefined));
     LANGUES[index] = { ...LANGUES[index], ...changements };
     if (idNiveaux) NIVEAUX_PAR_LANGUE.set(idLangue, idNiveaux);
+    if (libelles) remplacerCertifications(idLangue, libelles);
     return avecNiveaux(LANGUES[index]);
   },
 
@@ -94,5 +128,6 @@ export const languesMock = {
     }
     LANGUES.splice(index, 1);
     NIVEAUX_PAR_LANGUE.delete(idLangue);
+    CERTIFICATIONS_PAR_LANGUE.delete(idLangue);
   },
 };

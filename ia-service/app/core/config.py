@@ -22,6 +22,9 @@ Variables reconnues (préfixe ``LLM_``, sauf ``ENVIRONNEMENT``) :
 ``LLM_REPRISE_DELAI_MAX_S``  plafond du délai de reprise, de 0 à 60 secondes
 ``LLM_BUDGET_TOTAL_S``  budget total d'un appel, reprises comprises, de 0 exclu à 600 secondes
 ===================  ===========================================================
+
+Un second bloc, préfixé ``TTS_``, configure la synthèse vocale (US163) : fournisseur (``desactive`` par défaut ou
+``google``), clé du fournisseur, délai maximal, longueur maximale du texte et voix fixe facultative.
 """
 
 from typing import Literal
@@ -31,9 +34,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.erreurs import ErreurConfiguration
 from app.core.reprise import PolitiqueReprise
+from app.tts.constantes import LONGUEUR_TEXTE_TTS_MAX
 
 Environnement = Literal["dev", "test", "prod"]
 Fournisseur = Literal["factice", "compatible-openai", "gemini"]
+# US163 : socle et adaptateur désactivé ; US164 : adaptateur Google Cloud TTS.
+FournisseurTTS = Literal["desactive", "google"]
 # Réponses du fournisseur factice sans scénario : « aucun » (erreur de configuration) ou « demonstration » (I-01).
 ScenarioFactice = Literal["aucun", "demonstration"]
 
@@ -124,6 +130,71 @@ class ConfigLLM(BaseSettings):
         )
 
 
+class ConfigMemoire(BaseSettings):
+    """Paramètres de la mémoire courte Redis du service IA.
+
+    Les valeurs par défaut conviennent au réseau interne Compose : ``redis`` est le nom du service, le TTL couvre
+    24 h et la liste des tours est bornée à 20 entrées. Aucune valeur secrète n'est attendue ici.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="REDIS_",
+        extra="ignore",
+        frozen=True,
+        populate_by_name=True,
+    )
+
+    url: str = Field(default="redis://redis:6379/0", min_length=1, max_length=256)
+    ttl_s: int = Field(default=86_400, ge=60, le=604_800)
+    tours_max: int = Field(default=20, ge=1, le=100)
+
+
+class ConfigTTS(BaseSettings):
+    """Paramètres de la synthèse vocale (US163/US164).
+
+    ``TTS_FOURNISSEUR=desactive`` est le défaut : le service démarre sans clé ni réseau et le chat reste en texte
+    seul. La clé n'est exigée que pour un fournisseur qui en a besoin (US164) et reste un ``SecretStr``. La longueur
+    maximale ne peut pas dépasser 500 caractères : c'est une décision produit (D-TTS-3), pas un réglage libre.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="TTS_",
+        extra="ignore",
+        frozen=True,
+        populate_by_name=True,
+    )
+
+    environnement: Environnement = Field(default="dev", validation_alias="ENVIRONNEMENT")
+    fournisseur: FournisseurTTS = "desactive"
+    cle: SecretStr | None = None
+    timeout_ms: int = Field(default=8_000, ge=100, le=60_000)
+    longueur_max: int = Field(default=LONGUEUR_TEXTE_TTS_MAX, ge=1, le=LONGUEUR_TEXTE_TTS_MAX)
+    voix: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @field_validator("cle", "voix", mode="before")
+    @classmethod
+    def vide_en_absent(cls, valeur: object) -> object:
+        """Une variable présente mais vide (``TTS_CLE=``) vaut « non renseignée »."""
+        if isinstance(valeur, str) and not valeur.strip():
+            return None
+        return valeur
+
+    @model_validator(mode="after")
+    def cle_requise_pour_le_fournisseur(self) -> "ConfigTTS":
+        """Un fournisseur réel sans clé est une erreur de configuration, détectée au démarrage.
+
+        ``desactive`` reste utilisable sans clé (défaut) ; le message ne cite jamais la clé, seulement le champ.
+        """
+        if self.fournisseur != "desactive" and self.cle is None:
+            raise ValueError(f"le champ cle est obligatoire pour le fournisseur {self.fournisseur}")
+        return self
+
+    @property
+    def active(self) -> bool:
+        """Vrai si une synthèse peut réellement être produite ; expose ``synthese_active`` au backend."""
+        return self.fournisseur != "desactive"
+
+
 def _detail_validation(erreur: dict) -> str:
     """Décrit une erreur de configuration sans recopier la valeur fautive (qui peut être un secret)."""
     emplacement = ".".join(str(partie) for partie in erreur.get("loc", ())) or "configuration"
@@ -160,4 +231,31 @@ def charger_config() -> ConfigLLM:
         message = "Configuration LLM invalide"
         if details:
             message += " : " + "; ".join(details[:5])
+        raise ErreurConfiguration(message + ".") from None
+
+
+def charger_config_memoire() -> ConfigMemoire:
+    """Lire la configuration Redis sans jamais exposer d'URL value dans un message d'erreur."""
+    try:
+        return ConfigMemoire()
+    except ValidationError as exc:
+        details = [_detail_validation(erreur) for erreur in exc.errors()]
+        message = "Configuration de la mémoire courte invalide"
+        if details:
+            message += " : " + "; ".join(list(dict.fromkeys(details))[:5])
+        raise ErreurConfiguration(message + ".") from None
+
+
+def charger_config_tts() -> ConfigTTS:
+    """Lire la configuration de la synthèse vocale et traduire un refus en ``ErreurConfiguration``.
+
+    Le message ne cite que les noms de champs : la clé TTS, si elle est renseignée, n'est jamais recopiée.
+    """
+    try:
+        return ConfigTTS()
+    except ValidationError as exc:
+        details = [_detail_validation(erreur) for erreur in exc.errors()]
+        message = "Configuration TTS invalide"
+        if details:
+            message += " : " + "; ".join(list(dict.fromkeys(details))[:5])
         raise ErreurConfiguration(message + ".") from None

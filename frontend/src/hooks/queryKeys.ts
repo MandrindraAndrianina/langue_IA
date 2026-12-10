@@ -1,3 +1,5 @@
+import type { FiltresContenus, TypeEntite } from "@/lib/contenus/types";
+import type { AteliersFiltres, CatalogueFiltres } from "@/types/atelier";
 import type { FormateursFiltres } from "@/types/formateur";
 import type { LanguesFiltres } from "@/types/langue";
 import type { PeriodeInscriptions } from "@/types/tableau-de-bord";
@@ -29,5 +31,23 @@ export const queryKeys = {
   /** Bilans de fin de session des langues du formateur connecté (US158). */
   bilansFormateur: ["bilans-formateur"] as const,
   statistiquesAdmin: ["statistiques-admin"] as const,
+  /** Contenus pédagogiques du formateur (USPxx) : préfixe commun, relu en entier après chaque modification. */
+  contenusTout: ["contenus"] as const,
+  contenusLangues: ["contenus", "langues"] as const,
+  /** Une langue et tous ses contenus (libellés, règles de validation). */
+  contenusLangue: (code: string) => ["contenus", code, "tout"] as const,
+  contenusListe: (code: string, type: TypeEntite, filtres: FiltresContenus) => ["contenus", code, type, filtres] as const,
   inscriptions: (jours: PeriodeInscriptions) => ["inscriptions", jours] as const,
+  /** Ateliers : préfixe commun (liste et inscrits), relu après chaque création, modification ou annulation. */
+  ateliersTous: ["ateliers"] as const,
+  ateliers: (filtres: AteliersFiltres) => ["ateliers", filtres] as const,
+  inscritsAtelier: (idAtelier: number) => ["ateliers", idAtelier, "inscrits"] as const,
+  /** Côté apprenant : sous le préfixe « ateliers », pour que les places soient relues après une réservation. */
+  catalogueAteliers: (filtres: CatalogueFiltres) => ["ateliers", "catalogue", filtres] as const,
+  detailAtelier: (idAtelier: number) => ["ateliers", idAtelier, "detail"] as const,
+  /** Ateliers du formateur connecté (sous le préfixe « ateliers »). */
+  ateliersFormateur: ["ateliers", "formateur"] as const,
+  /** Réservations de l'apprenant connecté (à venir, ou toutes). */
+  reservationsToutes: ["reservations"] as const,
+  mesReservations: (aVenir: boolean) => ["reservations", aVenir ? "a-venir" : "toutes"] as const,
 };

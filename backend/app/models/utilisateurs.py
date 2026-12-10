@@ -21,14 +21,6 @@ apprenant_langue = Table(
     Column("id_langue", ForeignKey("langue.id_langue", ondelete="RESTRICT"), primary_key=True),
 )
 
-# Formateur.langues_enseignees
-formateur_langue = Table(
-    "formateur_langue",
-    Base.metadata,
-    Column("id_formateur", ForeignKey("formateur.id_user", ondelete="CASCADE"), primary_key=True),
-    Column("id_langue", ForeignKey("langue.id_langue", ondelete="RESTRICT"), primary_key=True),
-)
-
 
 class Utilisateur(Base):
     __tablename__ = "utilisateur"
@@ -75,9 +67,12 @@ class Formateur(Base):
     id_user: Mapped[int] = mapped_column(ForeignKey("utilisateur.id_user", ondelete="CASCADE"), primary_key=True)
     certifications: Mapped[str | None] = mapped_column(Text)
     type_contrat: Mapped[str | None] = mapped_column(String(50))
+    # Un formateur n'enseigne qu'une langue ; null pour un compte devenu formateur par changement de rôle,
+    # tant que l'administrateur ne l'a pas choisie. RESTRICT : une langue enseignée ne peut pas être supprimée.
+    id_langue: Mapped[int | None] = mapped_column(ForeignKey("langue.id_langue", ondelete="RESTRICT"), index=True)
 
     utilisateur: Mapped[Utilisateur] = relationship(back_populates="formateur")
-    langues_enseignees: Mapped[list[Langue]] = relationship(secondary=formateur_langue, lazy="selectin")
+    langue_enseignee: Mapped[Langue | None] = relationship(lazy="selectin")
 
 
 class Administrateur(Base):

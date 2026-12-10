@@ -5,7 +5,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.api.router import api_router
+from app.api.routes.ateliers import gerer_erreur_atelier
 from app.core.config import get_settings
+from app.services.ateliers import ErreurAtelier
 
 settings = get_settings()
 
@@ -24,6 +26,8 @@ app.add_middleware(
 )
 
 app.include_router(api_router)
+# Erreurs métier des ateliers : {"detail": message, "code": CODE}
+app.add_exception_handler(ErreurAtelier, gerer_erreur_atelier)
 
 # Photos de profil, en lecture publique (le chemin est enregistré dans Utilisateur.photo_url)
 (settings.media_dir / "photos").mkdir(parents=True, exist_ok=True)

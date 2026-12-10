@@ -66,11 +66,21 @@ Dans le Harness, la même information est encapsulée dans l'enveloppe commune :
 | `LLM_REPONSE_INVALIDE` | Réponse vide, mal formée ou hors schéma | oui | 502 | Le fournisseur LLM a renvoyé une réponse inexploitable. |
 | `CORPUS_INDISPONIBLE` | Corpus documentaire (RAG) indisponible | oui | 503 | Le corpus documentaire est momentanément indisponible. |
 | `PROMPT_INTROUVABLE` | Prompt versionné absent | non | 500 | Le prompt de l'agent est introuvable. |
+| `TTS_DESACTIVE` | Synthèse vocale non configurée (`TTS_FOURNISSEUR=desactive`) | non | 503 | La synthèse vocale n'est pas activée sur ce service. |
+| `TTS_INDISPONIBLE` | Fournisseur de synthèse injoignable ou erreur serveur | oui | 503 | Le service de synthèse vocale est momentanément indisponible. |
+| `TTS_TIMEOUT` | Délai de synthèse dépassé | oui | 504 | Le service de synthèse vocale n'a pas répondu dans le délai imparti. |
+| `TTS_CONFIGURATION` | Configuration TTS absente ou incohérente | non | 500 | La configuration de la synthèse vocale est invalide. |
+| `TTS_REQUETE_INVALIDE` | Texte, langue ou voix refusés par le fournisseur | non | 502 | Le service de synthèse vocale a refusé la requête. |
+| `TTS_REPONSE_INVALIDE` | Réponse vide ou mal formée du fournisseur de synthèse | oui | 502 | Le service de synthèse vocale a renvoyé une réponse inexploitable. |
 | `ERREUR_INTERNE` | Exception imprévue | non | 500 | Une erreur interne est survenue pendant l'exécution de l'agent. |
 
 Les codes `TAILLE_DEPASSEE`, `QUOTA_DEPASSE`, `CORPUS_INDISPONIBLE` et `PROMPT_INTROUVABLE` viennent du cadrage
 AJ02 : ils sont déclarés pour que les US suivantes n'inventent pas de doublon, mais aucune route ne les produit
 encore.
+
+Les codes `TTS_*` sont introduits par l'US163 (socle de la synthèse vocale). Seul `TTS_DESACTIVE` est produit
+aujourd'hui, par l'adaptateur par défaut ; les autres sont levés par l'adaptateur Google Cloud TTS de l'US164 et par
+la route backend de l'US165.
 
 ## 4. Correspondance exceptions → codes
 
@@ -83,6 +93,12 @@ encore.
 | `ErreurLlmTimeout` | `LLM_TIMEOUT` | oui |
 | `ErreurLlmIndisponible` | `LLM_INDISPONIBLE` | oui |
 | `ErreurReponseLlm` | `LLM_REPONSE_INVALIDE` | oui |
+| `ErreurTtsDesactive` | `TTS_DESACTIVE` | non |
+| `ErreurTts` | `TTS_INDISPONIBLE` | oui |
+| `ErreurTtsTimeout` | `TTS_TIMEOUT` | oui |
+| `ErreurTtsConfiguration` | `TTS_CONFIGURATION` | non |
+| `ErreurTtsRequete` | `TTS_REQUETE_INVALIDE` | non |
+| `ErreurReponseTts` | `TTS_REPONSE_INVALIDE` | oui |
 | `ErreurRegistre` | `ERREUR_INTERNE` | non |
 | `ErreurAgentInconnu` | `AGENT_INCONNU` | non |
 | `ValidationError` sur l'entrée | `ENTREE_INVALIDE` | non |

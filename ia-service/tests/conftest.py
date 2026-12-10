@@ -4,6 +4,7 @@ import pytest
 
 VARIABLES_LLM = (
     "ENVIRONNEMENT",
+    "IA_SERVICE_TOKEN",
     "LLM_FOURNISSEUR",
     "LLM_FACTICE_SCENARIO",
     "LLM_MODELE",
@@ -19,12 +20,20 @@ VARIABLES_LLM = (
     "LLM_REPRISE_DELAI_S",
     "LLM_REPRISE_DELAI_MAX_S",
     "LLM_BUDGET_TOTAL_S",
+    "REDIS_URL",
+    "REDIS_TTL_S",
+    "REDIS_TOURS_MAX",
+    "TTS_FOURNISSEUR",
+    "TTS_CLE",
+    "TTS_TIMEOUT_MS",
+    "TTS_LONGUEUR_MAX",
+    "TTS_VOIX",
 )
 
 
 @pytest.fixture
 def env_propre(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
-    """Supprime les variables LLM de la machine pour rendre les tests déterministes."""
+    """Supprime les variables LLM et Redis de la machine pour rendre les tests déterministes."""
     for nom in VARIABLES_LLM:
         monkeypatch.delenv(nom, raising=False)
     return monkeypatch

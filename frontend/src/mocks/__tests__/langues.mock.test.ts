@@ -8,14 +8,16 @@ describe("languesMock", () => {
   });
 
   it("crée, modifie puis supprime une langue", async () => {
-    const creee = await languesMock.creer({ code: "sw", libelle: "Swahili", idNiveaux: [1, 2] });
+    const creee = await languesMock.creer({ code: "sw", libelle: "Swahili", idNiveaux: [1, 2], certifications: ["KPT"] });
     expect(creee).toMatchObject({ code: "sw", libelle: "Swahili" });
     expect(creee.niveaux.map((n) => n.code)).toEqual(["A1", "A2"]);
+    expect(creee.certifications.map((c) => c.libelle)).toEqual(["KPT"]);
 
     const modifiee = await languesMock.modifier(creee.idLangue, { libelle: "Kiswahili" });
     expect(modifiee).toMatchObject({ code: "sw", libelle: "Kiswahili" });
-    // Sans idNiveaux, les niveaux restent ceux d'avant
+    // Sans idNiveaux ni certifications, les listes restent celles d'avant
     expect(modifiee.niveaux).toHaveLength(2);
+    expect(modifiee.certifications).toHaveLength(1);
 
     const niveauxChanges = await languesMock.modifier(creee.idLangue, { idNiveaux: [3] });
     expect(niveauxChanges.niveaux.map((n) => n.code)).toEqual(["B1"]);
@@ -32,8 +34,16 @@ describe("languesMock", () => {
     expect(codes("Coréen")).toEqual([]);
   });
 
+  it("remplace les certifications : un libellé déjà présent garde son identifiant, les doublons sont fusionnés", async () => {
+    const { items } = await languesMock.lister({ ...TOUTES, recherche: "francais" });
+    const delf = items[0].certifications.find((c) => c.libelle === "DELF");
+    const modifiee = await languesMock.modifier(1, { certifications: ["  delf ", "DELF", "DELF Pro"] });
+    // Le libellé existant est conservé tel qu'enregistré, avec son identifiant
+    expect(modifiee.certifications).toEqual([delf, expect.objectContaining({ libelle: "DELF Pro" })]);
+  });
+
   it("refuse un code déjà utilisé (409) et la suppression d'une langue utilisée (409)", async () => {
-    await expect(languesMock.creer({ code: "fr", libelle: "Autre", idNiveaux: [] })).rejects.toMatchObject({ status: 409 });
+    await expect(languesMock.creer({ code: "fr", libelle: "Autre", idNiveaux: [], certifications: [] })).rejects.toMatchObject({ status: 409 });
     await expect(languesMock.supprimer(1)).rejects.toMatchObject({ status: 409 });
   });
 });

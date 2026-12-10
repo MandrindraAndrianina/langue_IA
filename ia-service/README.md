@@ -69,6 +69,37 @@ modèle activé pour le compte Google utilisé. Aucun changement de code n'est n
 | `LLM_REPRISE_DELAI_S` | `0.5` | délai initial entre deux tentatives, entre 0 et 10 secondes |
 | `LLM_REPRISE_DELAI_MAX_S` | `4` | plafond d'une attente, entre 0 et 60 secondes |
 | `LLM_BUDGET_TOTAL_S` | `30` | budget total d'un appel, reprises comprises, entre 0 exclu et 600 secondes |
+| `TTS_FOURNISSEUR` | `desactive` | `desactive` (défaut) ou `google` (US164, clé requise) |
+| `TTS_CLE` | — | clé du fournisseur de synthèse, jamais journalisée |
+| `TTS_TIMEOUT_MS` | `8000` | délai d'un appel fournisseur, entre 100 et 60 000 ms (provisoire) |
+| `TTS_LONGUEUR_MAX` | `500` | texte lu, entre 1 et 500 caractères (D-TTS-3) |
+| `TTS_VOIX` | — | voix fixe facultative ; vide = voix dérivée de la langue |
+
+### Synthèse vocale (US163, adaptateur Google US164)
+
+`TTS_FOURNISSEUR=desactive` est le défaut : le service démarre sans clé ni réseau, le chat reste en texte seul et
+aucun appel payant n'est possible. Une demande de synthèse échoue avec le code public `TTS_DESACTIVE`, que le backend
+traduit en fonctionnalité indisponible.
+
+Avec `TTS_FOURNISSEUR=google` et `TTS_CLE`, la fabrique construit `AdaptateurGoogleTTS` : l'audio MP3 complet est
+demandé à l'API REST `text:synthesize` (D-TTS-4), la clé n'est transmise que par l'en-tête `X-Goog-Api-Key` et le
+texte n'est jamais journalisé. Une clé absente empêche le démarrage. Le détail est dans
+[`docs/ia/US164-adaptateur-google-tts.md`](../docs/ia/US164-adaptateur-google-tts.md).
+
+```python
+from app.tts.base import RequeteSynthese
+from app.tts.fabrique import obtenir_client
+
+client = obtenir_client()  # ClientTTSDesactive par défaut
+if client.actif:
+    resultat = await client.synthetiser(RequeteSynthese(texte="Bonjour", langue="fr"))
+    # resultat.audio, resultat.format_mime (« audio/mpeg »), resultat.taille_octets
+```
+
+Le contrat `ClientTTS` (`app/tts/base.py`) permet de remplacer l'adaptateur (désactivé ou Google) sans toucher au
+backend. Le schéma `RequeteSynthese` refuse un texte vide ou de plus de 500 caractères, une langue hors des cinq du
+MVP et tout champ inconnu ; la locale fournisseur (`fr-FR`, `en-US`, `de-DE`, `it-IT`, `cmn-CN`) est déduite du code
+langue.
 
 ### Utilisation
 

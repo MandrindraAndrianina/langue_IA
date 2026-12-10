@@ -239,7 +239,7 @@ def _bilan(db: Session, id_apprenant: int, code_langue: str, titre: str = "Erreu
 def test_formateur_ne_voit_que_les_bilans_de_ses_langues(client, db) -> None:
     formateur = creer_utilisateur(db, Role.FORMATEUR, "formateur@exemple.com")
     anglais = db.scalar(select(Langue).where(Langue.code == "en"))
-    formateur.formateur.langues_enseignees = [anglais]
+    formateur.formateur.langue_enseignee = anglais
     db.commit()
     apprenant = creer_utilisateur(db)
     _bilan(db, apprenant.id_user, "en", "Erreur anglaise")

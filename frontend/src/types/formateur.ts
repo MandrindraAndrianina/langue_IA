@@ -3,7 +3,7 @@ import type { StatutUtilisateur, Utilisateur } from "./utilisateur";
 
 /*
  * Classe « Formateur » du paquetage Utilisateurs : un Utilisateur de rôle FORMATEUR,
- * avec ses attributs propres et ses langues enseignées (table FormateurLangue).
+ * avec ses attributs propres et la seule langue qu'il enseigne (colonne formateur.id_langue).
  */
 
 /** Valeurs proposées pour Formateur.type_contrat (texte libre côté base). */
@@ -14,7 +14,8 @@ export interface Formateur extends Utilisateur {
   typeContrat: TypeContrat | null;
   /** Diplômes et certifications (texte libre), ou null. */
   certifications: string | null;
-  languesEnseignees: LangueGeree[];
+  /** Un formateur n'enseigne qu'une langue ; null tant qu'elle n'est pas choisie (compte devenu formateur). */
+  langueEnseignee: LangueGeree | null;
 }
 
 /** Critères de la liste des formateurs (administration). */
@@ -35,8 +36,8 @@ export interface FormateurPayload {
   telephone?: string | null;
   typeContrat?: TypeContrat;
   certifications?: string | null;
-  /** Langues enseignées : la liste remplace entièrement la précédente. */
-  idLangues?: number[];
+  /** La langue enseignée (une seule). */
+  idLangue?: number;
   /** Désactiver ou réactiver le compte. */
   statut?: StatutUtilisateur;
 }
@@ -51,5 +52,6 @@ export interface FormateurFormValues {
   /** Vide tant qu'aucun contrat n'est choisi. */
   typeContrat: TypeContrat | "";
   certifications: string;
-  idLangues: number[];
+  /** null tant qu'aucune langue n'est choisie. */
+  idLangue: number | null;
 }

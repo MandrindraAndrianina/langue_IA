@@ -20,6 +20,8 @@ x-python-env: &python-env
   REDIS_HOST: redis
   REDIS_PORT: "6379"
   IA_SERVICE_URL: http://ia-service:8001
+  IA_SERVICE_TOKEN: ${IA_SERVICE_TOKEN:-}
+  CHATBOT_QUOTA_ECHANGES: ${CHATBOT_QUOTA_ECHANGES:-20}
   BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:-http://localhost:3000,http://localhost:8000}
 
 services:
@@ -94,6 +96,7 @@ services:
     environment:
       BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:-http://localhost:3000,http://localhost:8000}
       ENVIRONNEMENT: ${ENVIRONNEMENT:-dev}
+      IA_SERVICE_TOKEN: ${IA_SERVICE_TOKEN:-}
       LLM_FOURNISSEUR: ${LLM_FOURNISSEUR:-factice}
       LLM_FACTICE_SCENARIO: ${LLM_FACTICE_SCENARIO:-demonstration}
       LLM_MODELE: ${LLM_MODELE:-}
@@ -108,12 +111,27 @@ services:
       LLM_REPRISE_DELAI_S: ${LLM_REPRISE_DELAI_S:-0.5}
       LLM_REPRISE_DELAI_MAX_S: ${LLM_REPRISE_DELAI_MAX_S:-4}
       LLM_BUDGET_TOTAL_S: ${LLM_BUDGET_TOTAL_S:-30}
+      # US163/US164 : synthèse vocale. Désactivée par défaut ; `google` exige TTS_CLE. Aucun accès réseau tant que
+      # TTS_FOURNISSEUR=desactive.
+      TTS_FOURNISSEUR: ${TTS_FOURNISSEUR:-desactive}
+      TTS_CLE: ${TTS_CLE:-}
+      TTS_TIMEOUT_MS: ${TTS_TIMEOUT_MS:-8000}
+      TTS_LONGUEUR_MAX: ${TTS_LONGUEUR_MAX:-500}
+      TTS_VOIX: ${TTS_VOIX:-}
       RAG_CORPUS_ACTIF: ${RAG_CORPUS_ACTIF:-false}
+      RAG_CORPUS_TYPE: ${RAG_CORPUS_TYPE:-officiel}
+      RAG_CORPUS_OFFICIEL_AUTORISE: ${RAG_CORPUS_OFFICIEL_AUTORISE:-false}
       RAG_CORPUS_CHEMIN: ${RAG_CORPUS_CHEMIN:-/app/corpus/cecrl}
       RAG_CORPUS_VERIFIER_EMPREINTE: ${RAG_CORPUS_VERIFIER_EMPREINTE:-true}
+      # US-IA-CHAT-01 : mémoire courte du tuteur (tours, résumé, cache de traduction).
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_TTL_S: ${REDIS_TTL_S:-86400}
+      REDIS_TOURS_MAX: ${REDIS_TOURS_MAX:-20}
     volumes:
       - ./ia-service/models:/app/models:ro
       - ./ia-service/corpus:/app/corpus:ro
+      # Corpus généré hors du dépôt (US150-C, corpus PDF) : RAG_CORPUS_HOTE sur l'hôte, RAG_CORPUS_CHEMIN=/corpus-externe
+      - ${RAG_CORPUS_HOTE:-./ia-service/corpus}:/corpus-externe:ro
     depends_on:
       redis:
         condition: service_healthy
@@ -127,7 +145,9 @@ services:
       target: prod
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
-        NEXT_PUBLIC_API_MOCK: ${NEXT_PUBLIC_API_MOCK:-false}
+        # Un seul interrupteur : "reel" (défaut) ou "demo".
+        NEXT_PUBLIC_MODE: ${NEXT_PUBLIC_MODE:-reel}
+        NEXT_PUBLIC_PARCOURS_MOCK_SCENARIO: ${NEXT_PUBLIC_PARCOURS_MOCK_SCENARIO:-passif}
     restart: unless-stopped
     depends_on:
       backend:

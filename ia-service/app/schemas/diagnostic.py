@@ -89,7 +89,7 @@ def preuve_directe(domaine: str, preuve: PreuveReponse) -> bool:
 
     Une réponse à choix seule ne prouve jamais une compréhension : le service IA ne reçoit pas le corrigé. Les
     compétences réceptives ne sont donc exploitables que par une réponse rédigée ou transcrite qui exprime
-    elle-même l'incompréhension. La grammaire et le vocabulaire s'observent sur une production libre.
+    elle-même l'incompréhension. Pour l'oral, la transcription navigateur est une réponse texte, pas un audio.
     """
     production = preuve.type_reponse in ("texte", "audio")
     if domaine in ("grammaire", "vocabulaire"):
@@ -97,7 +97,8 @@ def preuve_directe(domaine: str, preuve: PreuveReponse) -> bool:
     if domaine == "expression_ecrite":
         return preuve.competence == "ecrit" and preuve.type_reponse == "texte"
     if domaine == "expression_orale":
-        return preuve.competence == "oral" and preuve.type_reponse == "audio"
+        # Le diagnostic envoie une transcription navigateur comme texte, sans fichier audio.
+        return preuve.competence == "oral" and preuve.type_reponse in ("texte", "audio")
     if domaine == "comprehension_ecrite":
         return preuve.competence == "lecture" and production
     if domaine == "comprehension_orale":
@@ -242,3 +243,28 @@ class ResultatDiagnostic(ModeleStrict):
             )
         if reponses is not None:
             self.verifier_preuves(reponses)
+
+
+# --- Test de positionnement 4 compétences : contrat diagnostic v2 (agent 1.2.0) ---
+
+SEUIL_CONFIANCE_STT = 0.7
+StatutAnalyse = Literal["succes", "a_verifier"]
+FormatExercice = Literal["qcm", "vrai_faux", "texte_a_trous", "dictee", "parler"]
+
+
+class ResultatDiagnosticPositionnement(ResultatDiagnostic):
+    """Interprétation versionnée du test de positionnement.
+
+    Aucune note n'est produite ici : le score, le niveau et le détail par compétence restent calculés par le backend.
+    ``statut`` vaut ``a_verifier`` dès qu'une transcription a une confiance inférieure au seuil (STT non fiable).
+    """
+
+    justification: str = Field(min_length=1, max_length=500)
+    statut: StatutAnalyse
+
+
+def statut_positionnement(confiances_stt: Sequence[float | None]) -> StatutAnalyse:
+    """Déterminer le statut de l'analyse à partir des confiances STT transmises."""
+    if any(confiance is not None and confiance < SEUIL_CONFIANCE_STT for confiance in confiances_stt):
+        return "a_verifier"
+    return "succes"

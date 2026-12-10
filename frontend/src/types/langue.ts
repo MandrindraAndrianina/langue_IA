@@ -22,12 +22,20 @@ export interface LangueGeree {
   libelle: string;
 }
 
+/** Certification d'une langue (DELF, IELTS, HSK…) : association Langue 1 — 0..* Certification. */
+export interface Certification {
+  idCertification: number;
+  libelle: string;
+}
+
 /**
- * Langue avec ses niveaux ouverts : association Langue 0..* — 0..* Niveau (table LangueNiveau).
+ * Langue avec ses niveaux ouverts (association Langue 0..* — 0..* Niveau, table LangueNiveau) et ses certifications.
  * Renvoyée par l'administration des langues ; ailleurs, la Langue seule suffit.
  */
 export interface LangueAvecNiveaux extends LangueGeree {
   niveaux: Niveau[];
+  /** Triées par libellé ; vide pour une langue créée avant l'association des certifications. */
+  certifications: Certification[];
 }
 
 export interface LanguesFiltres {
@@ -42,12 +50,15 @@ export interface LanguePayload {
   libelle?: string;
   /** Niveaux ouverts pour la langue : la liste remplace entièrement la précédente. */
   idNiveaux?: number[];
+  /** Libellés des certifications : la liste remplace entièrement la précédente. */
+  certifications?: string[];
 }
 
 export interface LangueFormValues {
   libelle: string;
   code: string;
   idNiveaux: number[];
+  certifications: string[];
 }
 
 /* Administration des niveaux (table Niveau), associés ensuite à chaque langue (LangueNiveau). */

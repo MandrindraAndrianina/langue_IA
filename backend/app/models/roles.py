@@ -15,6 +15,7 @@ PERMISSIONS_INITIALES = (
     ("pedagogy:manage", "Gérer les langues et les niveaux."),
     ("stats:read", "Consulter les statistiques d'administration."),
     ("roles:manage", "Consulter les rôles et gérer leurs permissions."),
+    ("workshops:manage", "Créer, modifier et annuler les ateliers."),
 )
 
 DROITS_PAR_ROLE = {

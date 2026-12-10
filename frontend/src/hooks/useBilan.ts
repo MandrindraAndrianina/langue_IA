@@ -15,7 +15,7 @@ export function useBilanSession(idParcours: number) {
   });
 }
 
-/** Bilans récents des apprenants des langues enseignées par le formateur connecté. */
+/** Bilans récents des apprenants de la langue enseignée par le formateur connecté. */
 export function useBilansFormateur() {
   return useQuery({ queryKey: queryKeys.bilansFormateur, queryFn: bilansFormateurService.bilansFormateur });
 }

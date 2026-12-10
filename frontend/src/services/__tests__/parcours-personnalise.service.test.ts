@@ -1,3 +1,4 @@
+import { nouvelleSessionChatbot } from "@/lib/session-chatbot";
 import {
   choisirScenarioParcoursMock,
   corrigerRedaction,
@@ -8,8 +9,10 @@ import {
   toContenuExercice,
   toExerciceParcours,
   toParcoursPersonnalise,
+  toRecommandationParcours,
   type ExerciceParcoursDto,
   type ParcoursPersonnaliseDto,
+  type RecommandationParcoursDto,
 } from "@/services/parcours-personnalise.mapper";
 import {
   HISTORIQUE_CHATBOT_MAX,
@@ -49,6 +52,25 @@ const parcoursDto = (surcharge: Partial<ParcoursPersonnaliseDto> = {}): Parcours
   phase: "PASSIVE",
   est_lecon_de_revision: false,
   modules: [],
+  ...surcharge,
+});
+
+const recommandationDto = (surcharge: Partial<RecommandationParcoursDto> = {}): RecommandationParcoursDto => ({
+  statut: "COMPLET",
+  code_langue: "en",
+  referentiel: "CECRL",
+  niveau_cible: "B1",
+  recommandations: [
+    {
+      domaine: "grammaire",
+      type_exercice: "GRAMMAIRE",
+      action: "Réviser le prétérit.",
+      justification: "Point faible confirmé.",
+      priorite: 1,
+    },
+  ],
+  resume: "Une action courte.",
+  confiance: 0.7,
   ...surcharge,
 });
 
@@ -98,6 +120,45 @@ describe("conversion du contrat d'API", () => {
     });
     expect(() => toContenuExercice('{"format":"prononciation","consigne":"c"}')).toThrow("Contenu d'exercice incomplet : phrase");
     expect(() => toContenuExercice('{"format":"dessin","consigne":"c"}')).toThrow("Format d'exercice non reconnu : dessin");
+  });
+
+  it("REC-03 — lit la recommandation persistée et trie ses actions par priorité", () => {
+    const parcours = toParcoursPersonnalise(
+      parcoursDto({
+        recommandation: recommandationDto({
+          recommandations: [
+            { domaine: "vocabulaire", type_exercice: "VOCABULAIRE", action: "B", justification: "b", priorite: 2 },
+            { domaine: "grammaire", type_exercice: "GRAMMAIRE", action: "A", justification: "a", priorite: 1 },
+          ],
+        }),
+      }),
+    );
+    expect(parcours.recommandation?.statut).toBe("COMPLET");
+    expect(parcours.recommandation?.recommandations.map((a) => [a.domaine, a.priorite])).toEqual([
+      ["grammaire", 1],
+      ["vocabulaire", 2],
+    ]);
+    expect(toParcoursPersonnalise(parcoursDto()).recommandation).toBeNull();
+  });
+
+  it("REC-03 — refuse une recommandation hors contrat plutôt que de l'afficher", () => {
+    expect(() => toRecommandationParcours(recommandationDto({ statut: "INCONNU" }))).toThrow(
+      "Statut de recommandation non reconnu : INCONNU",
+    );
+    expect(() =>
+      toRecommandationParcours(
+        recommandationDto({
+          recommandations: [{ domaine: "inconnu", type_exercice: "GRAMMAIRE", action: "A", justification: "a", priorite: 1 }],
+        }),
+      ),
+    ).toThrow("Domaine de recommandation non reconnu : inconnu");
+    expect(() =>
+      toRecommandationParcours(
+        recommandationDto({
+          recommandations: [{ domaine: "grammaire", type_exercice: "GRAMMAIRE", action: "A", justification: "a", priorite: 9 }],
+        }),
+      ),
+    ).toThrow("priorité hors intervalle");
   });
 });
 
@@ -204,15 +265,26 @@ describe("parcours simulé (démo sans backend)", () => {
     expect(scorePrononciation("Où se trouve la gare ?", "la gare")).toBe(40);
   });
 
-  it("fait réagir le professeur IA puis relancer la conversation", async () => {
-    const historique = [{ role: "assistant" as const, contenu: "Bonjour ! Je suis votre professeur IA. Comment vous appelez-vous ?" }];
-    expect(await mock.chatbot("Je m'appelle Rova", historique)).toBe("Très bien ! Enchanté ! D'où venez-vous ?");
-    expect(await mock.chatbot("Rova", historique)).toMatch(/phrase complète/);
+  it("fait réagir le tuteur IA puis relancer la conversation, avec traduction et explication", async () => {
+    const historique = [{ role: "assistant" as const, contenu: "Bonjour ! Je suis votre tuteur IA. Comment vous appelez-vous ?" }];
+    const reponse = await mock.chatbot("Je m'appelle Rova", historique);
+    expect(reponse.reponse).toBe("Très bien ! Enchanté ! D'où venez-vous ?");
+    expect(reponse.traduction).toContain("Traduction française (démonstration)");
+    expect(reponse.explication).toContain("Explication (démonstration)");
+    expect((await mock.chatbot("Rova", historique)).reponse).toMatch(/phrase complète/);
   });
 
   it("répond 404 quand l'apprenant n'a pas de parcours", async () => {
     choisirScenarioParcoursMock("sans-parcours");
     await expect(mock.enCours()).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("REC-03 — conserve la recommandation simulée dans le parcours après une demande", async () => {
+    expect((await mock.enCours()).recommandation).toBeNull();
+    const recommandation = await mock.recommandations(7);
+    expect(recommandation.statut).toBe("COMPLET");
+    expect((await mock.enCours()).recommandation).toEqual(recommandation);
+    await expect(mock.recommandations(8)).rejects.toMatchObject({ status: 404 });
   });
 });
 
@@ -268,13 +340,141 @@ describe("service HTTP (prêt pour le backend)", () => {
     await expect(http.corriger(7, 566, { format: "redaction", reponse: "…" })).rejects.toThrow("Phase de correction non reconnu : MIXTE");
   });
 
-  it("relaie le chatbot avec un historique borné comme le service IA", async () => {
-    apiRequest.mockResolvedValueOnce({ reponse: "Bonjour !" });
+  it("relaie le chatbot avec un historique borné selon le contrat backend", async () => {
+    apiRequest.mockResolvedValueOnce({
+      reponse: "Bonjour !",
+      traduction: "Bonjour !",
+      explication: "Salutation utilisée pour commencer un échange.",
+    });
     const historique = Array.from({ length: 25 }, (_, i) => ({ role: "apprenant" as const, contenu: `m${i}` }));
-    expect(await http.chatbot("Salut", historique)).toBe("Bonjour !");
+    expect(await http.chatbot("Salut", historique)).toEqual({
+      reponse: "Bonjour !",
+      corrections: [],
+      traduction: "Bonjour !",
+      explication: "Salutation utilisée pour commencer un échange.",
+      quotaRestant: null,
+      versionPrompt: null,
+    });
     const [route, options] = apiRequest.mock.calls[0];
     expect(route).toBe("/api/v1/chatbot/message");
+    expect(options.body.identifiant_session).toEqual(expect.any(String));
     expect(options.body.historique).toHaveLength(HISTORIQUE_CHATBOT_MAX);
     expect(options.body.historique[0].contenu).toBe("m5");
+  });
+
+  it("demande la correction via une route distincte et conserve le type d'erreur", async () => {
+    apiRequest.mockResolvedValueOnce({
+      corrections: [
+        {
+          type: "grammaire",
+          extrait: "I go yesterday",
+          correction: "I went yesterday",
+          explication: "Le prétérit s'impose.",
+        },
+      ],
+      version_prompt: "chatbot/correction@1.0.0",
+    });
+
+    const resultat = await http.corrigerChatbot("I go yesterday", []);
+
+    expect(resultat).toEqual({
+      corrections: [
+        {
+          type: "grammaire",
+          extrait: "I go yesterday",
+          correction: "I went yesterday",
+          explication: "Le prétérit s'impose.",
+        },
+      ],
+      versionPrompt: "chatbot/correction@1.0.0",
+    });
+    expect(apiRequest).toHaveBeenCalledWith(
+      "/api/v1/chatbot/correction",
+      expect.objectContaining({ method: "POST", body: expect.objectContaining({ message: "I go yesterday" }) }),
+    );
+  });
+
+  it("demande la traduction avec un identifiant de message UUID et renvoie la paire française", async () => {
+    const idMessage = "3f1c9b7e-6a2d-4f0e-9c1a-2b7d5e8f4a10";
+    apiRequest.mockResolvedValueOnce({
+      id_message: idMessage,
+      traduction: "Hier, je suis allé au marché.",
+      explication: "« Went » est le prétérit de « go ».",
+      version_prompt: "chatbot/traduction@1.0.0",
+    });
+
+    const resultat = await http.traduireChatbot(idMessage, "I went to the market yesterday.");
+
+    expect(resultat).toEqual({
+      idMessage,
+      traduction: "Hier, je suis allé au marché.",
+      explication: "« Went » est le prétérit de « go ».",
+      versionPrompt: "chatbot/traduction@1.0.0",
+    });
+    const [route, options] = apiRequest.mock.calls[0];
+    expect(route).toBe("/api/v1/chatbot/traduction");
+    expect(options.body.id_message).toBe(idMessage);
+    expect(options.body.message).toBe("I went to the market yesterday.");
+    expect(options.body.identifiant_session).toEqual(expect.any(String));
+  });
+
+  it("demande un exercice ciblé au backend, pas au service IA", async () => {
+    apiRequest.mockResolvedValueOnce({
+      id_exercice: 42,
+      enonce: "Yesterday, I ___ to the market.",
+      consigne: "Choisissez le passé.",
+      descripteur_id: "cecrl-a1-grammaire-1",
+      niveau: "A1",
+    });
+
+    const resultat = await http.exerciceChatbot("grammaire", "I go yesterday");
+
+    expect(resultat).toEqual({
+      idExercice: 42,
+      enonce: "Yesterday, I ___ to the market.",
+      consigne: "Choisissez le passé.",
+      descripteurId: "cecrl-a1-grammaire-1",
+      niveau: "A1",
+    });
+    expect(apiRequest).toHaveBeenCalledWith(
+      "/api/v1/chatbot/exercice",
+      expect.objectContaining({
+        method: "POST",
+        body: expect.objectContaining({ type_erreur: "grammaire", erreur: "I go yesterday" }),
+      }),
+    );
+  });
+
+  it("ferme la session courante et en ouvre une nouvelle pour la conversation suivante", async () => {
+    apiRequest.mockResolvedValueOnce({ reponse: "Bonjour !" });
+    await http.chatbot("Salut", []);
+    const premiereSession = apiRequest.mock.calls[0][1].body.identifiant_session as string;
+
+    nouvelleSessionChatbot();
+    await http.fermerSession(premiereSession);
+    expect(apiRequest).toHaveBeenCalledWith(`/api/v1/chatbot/session/${premiereSession}`, { method: "DELETE" });
+
+    nouvelleSessionChatbot();
+    apiRequest.mockResolvedValueOnce({ reponse: "Bonjour !" });
+    await http.chatbot("Salut", []);
+    expect(apiRequest.mock.calls[2][1].body.identifiant_session).not.toBe(premiereSession);
+  });
+
+  it("n'envoie au service IA que le rôle et le contenu : pas de corrections en marge (US74-FE)", async () => {
+    apiRequest.mockResolvedValueOnce({ reponse: "D'accord." });
+    const historique = [{ role: "apprenant" as const, contenu: "j'ai allé", corrections: [{ extrait: "j'ai allé", correction: "je suis allé(e)", explication: "x" }] }];
+    await http.chatbot("Salut", historique as never);
+    const [, options] = apiRequest.mock.calls[0];
+    expect(options.body.historique).toEqual([{ role: "apprenant", contenu: "j'ai allé" }]);
+  });
+
+  it("REC-03 — demande les recommandations en POST avec le délai IA", async () => {
+    apiRequest.mockResolvedValueOnce(recommandationDto());
+    const resultat = await http.recommandations(7);
+    expect(resultat.recommandations[0]).toMatchObject({ domaine: "grammaire", typeExercice: "GRAMMAIRE", priorite: 1 });
+    expect(apiRequest).toHaveBeenCalledWith("/api/v1/parcours/7/recommandations", {
+      method: "POST",
+      timeoutMs: 45_000,
+    });
   });
 });

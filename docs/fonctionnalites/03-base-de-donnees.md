@@ -34,11 +34,11 @@ Deux précisions indispensables :
 ```
 IDENTITÉ                    PÉDAGOGIE                 FACTURATION
 utilisateur ──1:1── apprenant      langue ──n:n── niveau      formule ──n:n── langue
-     │            formateur        │                          │
+     │            formateur        langue ──1:n── certification │
      │            administrateur   │                          └──1:n── abonnement
      │                             │                                     │
      ├──n:n── langue (apprenant_langue)                                apprenant
-     ├──n:n── langue (formateur_langue)
+     ├── formateur ──n:1── langue (formateur.id_langue : une seule langue enseignée)
      └──n:1── roles ──n:n── permissions
 
 DIAGNOSTIC                  PARCOURS                  ATELIERS
@@ -48,16 +48,15 @@ question ──n:1── langue      parcours ──1:1── test_diagnostic   
 test_diagnostic ──1:n── reponse
 ```
 
-### 2.2 Identité et accès (9 tables)
+### 2.2 Identité et accès (8 tables)
 
 | Table | Rôle | Clés / contraintes notables |
 | --- | --- | --- |
 | `utilisateur` | compte commun | `email` **unique**, `role` FK, `statut`, `photo_url` |
 | `apprenant` | spécialisation | PK = `id_user` (FK `CASCADE`), `date_naissance`, `pays`, `ville`, `objectif` |
-| `formateur` | spécialisation | `certifications`, `type_contrat` |
+| `formateur` | spécialisation | `certifications`, `type_contrat`, `id_langue` (FK `RESTRICT`, nullable : **une seule** langue enseignée) |
 | `administrateur` | spécialisation | `niveau_acces` (`SMALLINT`) |
 | `apprenant_langue` | langues choisies | PK composite, FK `CASCADE` |
-| `formateur_langue` | langues enseignées | PK composite, FK `CASCADE` |
 | `roles` | rôles RBAC | `code` unique, `id_role` = code entier |
 | `permissions` | permissions | `code` unique (`users:manage`…) |
 | `role_permission` | association | PK composite, FK `CASCADE` |
@@ -66,13 +65,14 @@ Le point structurant : **un rôle = une ligne dans une table de spécialisation*
 `id_user`. Un changement de rôle **crée** la nouvelle ligne et **conserve** les anciennes. On ne perd donc
 jamais l'historique d'un apprenant devenu formateur.
 
-### 2.3 Pédagogie et facturation (6 tables)
+### 2.3 Pédagogie et facturation (7 tables)
 
 | Table | Rôle | Champs notables |
 | --- | --- | --- |
 | `langue` | catalogue | `code` (ISO 639, unique), `libelle` |
 | `niveau` | CECRL et HSK | `code` unique (`A1`, `HSK 3`) |
 | `langue_niveau` | niveaux ouverts par langue | PK composite, FK `CASCADE` |
+| `certification` | certifications d'une langue (DELF, IELTS, HSK…) | FK `langue` `CASCADE`, `libelle` unique par langue (casse ignorée) |
 | `formule` | abonnement commercial | `prix_mensuel`, `duree_mois`, `quota_heures`, `quota_ateliers` |
 | `formule_langue` | langues couvertes | **aucune ligne = toutes les langues** |
 | `abonnement` | souscription d'un apprenant | `date_debut`, `date_fin`, `statut`, quotas **copiés** |
@@ -235,14 +235,18 @@ migrations. Il est **idempotent** : il compare des clés naturelles et n'ajoute 
 | --- | --- | --- |
 | Comptes | 3 | `apprenant@`, `formateur@`, `admin@digitheque.mg` / `Demo2026` |
 | Abonnement démo | 1 | formule Luxe, `aujourd'hui + 365 jours` |
-| Questions | **35** | **18 anglais**, **17 français**, toutes des QCM |
+| Questions | **100** | **20 par langue**, cinq langues |
 
-Répartition des 35 questions par niveau :
+Répartition des 20 questions par niveau :
 
-| Langue | A1 | A2 | B1 | B2 | C1 | C2 |
+| Langues CECRL (`fr`, `en`, `it`, `de`) | A1 | A2 | B1 | B2 | C1 | C2 |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: |
-| Anglais | 2 | 4 | 3 | 4 | 3 | 2 |
-| Français | 2 | 4 | 3 | 3 | 3 | 2 |
+| Chacune | 4 | 4 | 3 | 4 | 3 | 2 |
+| Mandarin (`zh`, HSK) | HSK 1 | HSK 2 | HSK 3 | HSK 4 | HSK 5 | HSK 6 |
+|  | 4 | 4 | 3 | 4 | 3 | 2 |
+
+Chaque banque comporte 5 questions par compétence : grammaire/lexique et compréhension écrite,
+compréhension orale, expression écrite et expression orale.
 
 > **Piège** : `SEED_DEMO` vaut `false` par défaut dans le code Python, mais `docker-compose.yml` force
 > `${SEED_DEMO:-true}`. **Avec Compose, les données de démo sont chargées par défaut.** En production, il faut
@@ -411,9 +415,9 @@ Get-Content sauvegarde.sql | docker compose exec -T db psql -U admin -d centre_l
 | RBAC persisté | ✅ | `roles`, `permissions` |
 | Comptes et questions de démo | ✅ | `SEED_DEMO=true` |
 | Idempotence du seed | ✅ | `test_seed.py` |
-| Banque de questions EN/FR | 🟡 | 35 questions, 2 par niveau en A1 |
-| Questions `zh`, `it`, `de` | ⛔ | 0 ligne |
-| Questions `audio` / `texte` | 🔌 | type accepté, aucune donnée, audio refusé |
+| Banque de questions des 5 langues | ✅ | 20 questions par langue, quatre compétences |
+| Réponses orales | 🟡 | transcription navigateur scorée, aucun audio stocké ni prononciation évaluée |
+| Fichiers audio en réponse | ⛔ | refusés ; seule la transcription texte est acceptée |
 | Tables de parcours | ⛔ | 0 ligne, aucune route |
 | Ateliers | ⛔ | 0 ligne, aucune route |
 | Sauvegardes | ⛔ | aucun code |

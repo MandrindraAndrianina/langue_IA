@@ -3,13 +3,13 @@ import type { Formateur } from "@/types/formateur";
 import { toLangue, type LangueDto } from "./langue.mapper";
 import { toUtilisateur, type UtilisateurDto } from "./utilisateur.mapper";
 
-/* Classe « Formateur » au format de l'API : Utilisateur + ses attributs propres et ses langues enseignées. */
+/* Classe « Formateur » au format de l'API : Utilisateur + ses attributs propres et sa langue enseignée. */
 
 export interface FormateurDto extends UtilisateurDto {
   role: "FORMATEUR";
   type_contrat: string | null;
   certifications: string | null;
-  langues_enseignees: LangueDto[];
+  langue_enseignee: LangueDto | null;
 }
 
 export const toFormateur = (dto: FormateurDto): Formateur => ({
@@ -17,5 +17,5 @@ export const toFormateur = (dto: FormateurDto): Formateur => ({
   role: "FORMATEUR",
   typeContrat: toTypeContrat(dto.type_contrat),
   certifications: dto.certifications,
-  languesEnseignees: dto.langues_enseignees.map(toLangue).sort((a, b) => a.libelle.localeCompare(b.libelle, "fr")),
+  langueEnseignee: dto.langue_enseignee ? toLangue(dto.langue_enseignee) : null,
 });

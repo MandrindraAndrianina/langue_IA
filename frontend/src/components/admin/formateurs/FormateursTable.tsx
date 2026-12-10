@@ -7,7 +7,7 @@ import type { Formateur } from "@/types/formateur";
 
 export type ActionFormateur = "modifier" | "statut";
 
-const COLONNES = ["Formateur", "Langues enseignées", "Contrat", "Statut"];
+const COLONNES = ["Formateur", "Langue enseignée", "Contrat", "Statut"];
 
 interface FormateursTableProps {
   formateurs: Formateur[];
@@ -46,16 +46,15 @@ export default function FormateursTable({ formateurs, onAction }: FormateursTabl
                   </div>
                 </td>
                 <td className="px-4 py-3">
-                  {f.languesEnseignees.length === 0 ? (
-                    <span className="text-content-secondary">Aucune langue</span>
+                  {f.langueEnseignee === null ? (
+                    <span className="text-content-secondary">À choisir</span>
                   ) : (
-                    <ul aria-label={`Langues enseignées par ${nom}`} className="flex max-w-xs flex-wrap gap-1.5">
-                      {f.languesEnseignees.map((l) => (
-                        <li key={l.idLangue} title={l.code.toUpperCase()} className="rounded-full bg-primary/5 px-2.5 py-0.5 text-small font-medium text-primary ring-1 ring-inset ring-primary/15">
-                          {l.libelle}
-                        </li>
-                      ))}
-                    </ul>
+                    <span
+                      title={f.langueEnseignee.code.toUpperCase()}
+                      className="whitespace-nowrap rounded-full bg-primary/5 px-2.5 py-0.5 text-small font-medium text-primary ring-1 ring-inset ring-primary/15"
+                    >
+                      {f.langueEnseignee.libelle}
+                    </span>
                   )}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-content">

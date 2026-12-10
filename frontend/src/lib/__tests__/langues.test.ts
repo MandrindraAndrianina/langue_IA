@@ -5,17 +5,18 @@ import { validateLangue } from "@/lib/validation/langue";
 import { validateNiveau } from "@/lib/validation/niveau";
 
 describe("validateLangue", () => {
-  const valide = { libelle: "Créole mauricien", code: "MFE", idNiveaux: [1] };
+  const valide = { libelle: "Créole mauricien", code: "MFE", idNiveaux: [1], certifications: ["DELF"] };
 
   it("accepte une langue complète", () => {
     expect(validateLangue(valide)).toEqual({});
   });
 
   it("signale les champs manquants", () => {
-    expect(validateLangue({ libelle: "", code: "", idNiveaux: [] })).toEqual({
+    expect(validateLangue({ libelle: "", code: "", idNiveaux: [], certifications: [] })).toEqual({
       libelle: "La désignation est requise.",
       code: "Le code est requis.",
       idNiveaux: "Choisissez au moins un niveau ouvert pour cette langue.",
+      certifications: "Ajoutez au moins une certification pour cette langue (ex. DELF, IELTS, HSK).",
     });
   });
 

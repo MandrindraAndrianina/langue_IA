@@ -1,7 +1,7 @@
 /*
  * Bilan de fin de session (US158) : le backend appelle le service IA puis enregistre le bilan.
  * - `creer` : fin de la session de conversation de l'apprenant (PARCOURS_MOCK suit le parcours simulé) ;
- * - `bilansFormateur` : bilans des langues enseignées par le formateur connecté (API_MOCK pour la démonstration).
+ * - `bilansFormateur` : bilans de la langue enseignée par le formateur connecté (API_MOCK pour la démonstration).
  */
 import { apiRequest } from "@/lib/api-client";
 import { API_MOCK, PARCOURS_MOCK } from "@/lib/env";
@@ -16,7 +16,7 @@ import { DELAI_IA_MS, HISTORIQUE_CHATBOT_MAX } from "./parcours-personnalise.ser
 export interface BilanService {
   /** Synthétiser puis enregistrer le bilan d'une session de conversation. */
   creer(idParcours: number, historique: MessageChatbot[]): Promise<BilanSession>;
-  /** Bilans récents des apprenants des langues enseignées par le formateur connecté. */
+  /** Bilans récents des apprenants de la langue enseignée par le formateur connecté. */
   bilansFormateur(): Promise<BilanFormateur[]>;
 }
 

@@ -8,7 +8,7 @@ import { ERREURS_SIMULEES, type ErreurRecurrente } from "@/mocks/synthese-erreur
 
 /**
  * US52-FE — Page formateur : les trois erreurs récurrentes de la classe (données simulées).
- * US158 — Section « Bilan réel des sessions » : bilans enregistrés pour les langues enseignées par le formateur.
+ * US158 — Section « Bilan réel des sessions » : bilans enregistrés pour la langue enseignée par le formateur.
  */
 export default function SyntheseErreursView({ erreurs = ERREURS_SIMULEES }: { erreurs?: ErreurRecurrente[] }) {
   const bilans = useBilansFormateur();
@@ -46,7 +46,7 @@ export default function SyntheseErreursView({ erreurs = ERREURS_SIMULEES }: { er
       <section aria-labelledby="titre-bilan-reel" className="space-y-4">
         <h2 id="titre-bilan-reel" className="text-h3 text-content">Bilan réel des sessions</h2>
         <p className="text-small text-content-secondary">
-          Erreurs récurrentes relevées par le professeur IA à la fin des sessions de conversation, pour les langues
+          Erreurs récurrentes relevées par le professeur IA à la fin des sessions de conversation, pour la langue
           que vous enseignez.
         </p>
 

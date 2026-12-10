@@ -20,6 +20,8 @@ TELEPHONE_PATTERN = re.compile(r"^0\d{9}$")
 CODE_LANGUE_PATTERN = re.compile(r"^[a-z]{2,3}$")
 NIVEAU_CODE_MAX_LONGUEUR = 20
 CERTIFICATIONS_MAX_LONGUEUR = 500
+# Une certification d'une langue (« DELF », « Goethe-Zertifikat ») : colonne certification.libelle
+CERTIFICATION_LIBELLE_MAX_LONGUEUR = 100
 
 
 def erreur(message: str) -> PydanticCustomError:
@@ -121,6 +123,24 @@ def valider_libelle_requis(valeur: str) -> str:
     if not libelle:
         raise erreur("Le libellé est requis.")
     return libelle
+
+
+def valider_certifications_langue(valeurs: list[str]) -> list[str]:
+    """Libellés des certifications d'une langue : espaces normalisés, doublons fusionnés sans tenir compte de la casse
+    (le premier l'emporte), au moins un, 100 caractères au plus chacun."""
+    libelles: dict[str, str] = {}
+    for valeur in valeurs:
+        libelle = normaliser_espaces(valeur)
+        if not libelle:
+            raise erreur("Le libellé d'une certification est requis.")
+        if len(libelle) > CERTIFICATION_LIBELLE_MAX_LONGUEUR:
+            raise erreur(
+                f"Le libellé d'une certification ne doit pas dépasser {CERTIFICATION_LIBELLE_MAX_LONGUEUR} caractères."
+            )
+        libelles.setdefault(libelle.casefold(), libelle)
+    if not libelles:
+        raise erreur("Ajoutez au moins une certification pour cette langue.")
+    return list(libelles.values())
 
 
 def valider_certifications(valeur: str | None) -> str | None:

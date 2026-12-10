@@ -5,15 +5,24 @@
 import type { CadreReference } from "@/types/test-diagnostic";
 import type {
   ContenuExercice,
+  CorrectionChatbot,
   CorrectionExercice,
+  CorrectionSepareeChatbot,
+  DomaineFaiblesse,
+  ExerciceCibleChatbot,
   ExerciceLecon,
   ExerciceParcours,
   LeconParcours,
   ModeCorrection,
   ParcoursPersonnalise,
   PhaseParcours,
+  RecommandationAction,
+  RecommandationParcours,
+  ReponseChatbot,
+  TraductionSepareeChatbot,
   StatutExercice,
   StatutParcours,
+  StatutRecommandation,
   TypeExercice,
 } from "@/types/parcours-personnalise";
 
@@ -23,6 +32,25 @@ export interface ModuleParcoursDto {
   description: string;
   premiere_lecon: number;
   derniere_lecon: number;
+}
+
+/** POST /parcours/{id}/recommandations et champ `recommandation` de GET /parcours/en-cours. */
+export interface ActionRecommandationDto {
+  domaine: string;
+  type_exercice: string;
+  action: string;
+  justification: string;
+  priorite: number;
+}
+
+export interface RecommandationParcoursDto {
+  statut: string;
+  code_langue: string;
+  referentiel: string;
+  niveau_cible: string;
+  recommandations: ActionRecommandationDto[];
+  resume: string;
+  confiance: number;
 }
 
 /** GET /parcours/en-cours (404 si l'apprenant n'a pas encore de parcours). */
@@ -40,6 +68,7 @@ export interface ParcoursPersonnaliseDto {
   phase: string;
   est_lecon_de_revision: boolean;
   modules: ModuleParcoursDto[];
+  recommandation?: RecommandationParcoursDto | null;
 }
 
 /** Élément de GET /parcours/{id_parcours}/exercices (une ligne de parcours_exercice et son exercice). */
@@ -95,20 +124,95 @@ export interface CorrectionExerciceDto {
   reformulation?: string | null;
 }
 
-/** POST /chatbot/message (relais backend du service IA, tâche B-10) : mêmes champs que ia-service. */
+/** POST /chatbot/message : contrat frontend du relais backend (docs/api/contrat-frontend.md). */
 export interface MessageChatbotDto {
   message: string;
+  identifiant_session: string;
   historique: { role: "apprenant" | "assistant"; contenu: string }[];
+}
+export interface CorrectionChatbotDto {
+  type?: "grammaire" | "orthographe" | "syntaxe";
+  extrait: string;
+  correction: string;
+  explication: string;
 }
 export interface ReponseChatbotDto {
   reponse: string;
+  corrections?: CorrectionChatbotDto[];
+  /** Fournis par le backend depuis le contrat 1.2.0 ; absents d'un relais plus ancien. */
+  traduction?: string;
+  explication?: string;
+  quota_restant?: number;
+  version_prompt?: string;
 }
+
+export const toReponseChatbot = (dto: ReponseChatbotDto): ReponseChatbot => ({
+  reponse: dto.reponse,
+  corrections: dto.corrections ?? [],
+  traduction: dto.traduction ?? "",
+  explication: dto.explication ?? "",
+  quotaRestant: dto.quota_restant ?? null,
+  versionPrompt: dto.version_prompt ?? null,
+});
+
+/** POST /chatbot/correction : le backend mappe le `erreur` de l'IA vers `extrait` et ajoute le type. */
+export interface CorrectionSepareeChatbotDto {
+  corrections: CorrectionChatbotDto[];
+  version_prompt?: string;
+}
+
+export const toCorrectionSepareeChatbot = (dto: CorrectionSepareeChatbotDto): CorrectionSepareeChatbot => ({
+  corrections: dto.corrections,
+  versionPrompt: dto.version_prompt ?? null,
+});
+
+/** POST /chatbot/traduction : la clé de cache IA est `id_message`, renvoyée telle quelle par le backend. */
+export interface TraductionSepareeChatbotDto {
+  id_message: string;
+  traduction: string;
+  explication: string;
+  version_prompt?: string;
+}
+
+export const toTraductionSepareeChatbot = (dto: TraductionSepareeChatbotDto): TraductionSepareeChatbot => ({
+  idMessage: dto.id_message,
+  traduction: dto.traduction,
+  explication: dto.explication,
+  versionPrompt: dto.version_prompt ?? null,
+});
+
+/** POST /chatbot/exercice : contrat public backend, distinct de la charge utile interne du service IA. */
+export interface ExerciceCibleChatbotDto {
+  id_exercice: number;
+  enonce: string;
+  consigne: string;
+  descripteur_id: string;
+  niveau: string;
+}
+
+export const toExerciceCibleChatbot = (dto: ExerciceCibleChatbotDto): ExerciceCibleChatbot => ({
+  idExercice: dto.id_exercice,
+  enonce: dto.enonce,
+  consigne: dto.consigne,
+  descripteurId: dto.descripteur_id,
+  niveau: dto.niveau,
+});
 
 const STATUTS_PARCOURS: StatutParcours[] = ["EN_COURS", "TERMINE", "ABANDONNE"];
 const PHASES: PhaseParcours[] = ["PASSIVE", "ACTIVE"];
 const TYPES: TypeExercice[] = ["GRAMMAIRE", "VOCABULAIRE", "COMPREHENSION", "ECOUTE", "ORAL"];
 const STATUTS_EXERCICE: StatutExercice[] = ["A_FAIRE", "REUSSI", "A_REVOIR"];
 const MODES_CORRECTION: ModeCorrection[] = ["AUTOMATIQUE", "IA"];
+const STATUTS_RECOMMANDATION: StatutRecommandation[] = ["COMPLET", "PARTIEL"];
+const REFERENTIELS = ["CECRL", "HSK"] as const;
+const DOMAINES_FAIBLESSE: DomaineFaiblesse[] = [
+  "grammaire",
+  "vocabulaire",
+  "comprehension_ecrite",
+  "comprehension_orale",
+  "expression_ecrite",
+  "expression_orale",
+];
 
 /** Valeur d'énumération reconnue (sans tenir compte de la casse) ; une valeur inconnue est une erreur de contrat. */
 function valeurConnue<T extends string>(valeurs: readonly T[], valeur: string, quoi: string): T {
@@ -120,6 +224,44 @@ function valeurConnue<T extends string>(valeurs: readonly T[], valeur: string, q
 function requis<T>(valeur: T | undefined, champ: string): T {
   if (valeur === undefined || valeur === null || valeur === "") throw new Error(`Contenu d'exercice incomplet : ${champ}`);
   return valeur;
+}
+
+/** Énumération en snake_case (domaines) : une valeur inconnue est une erreur de contrat, pas une traduction. */
+function domaineConnu(valeur: string): DomaineFaiblesse {
+  const trouve = DOMAINES_FAIBLESSE.find((d) => d === valeur.toLowerCase());
+  if (!trouve) throw new Error(`Domaine de recommandation non reconnu : ${valeur}`);
+  return trouve;
+}
+
+/**
+ * Recommandation reçue du backend : contrôle des énumérations et des priorités contiguës (règles REC-00).
+ * Le frontend ne recalcule rien : il refuse une réponse hors contrat au lieu d'afficher une action incohérente.
+ */
+export function toRecommandationParcours(dto: RecommandationParcoursDto): RecommandationParcours {
+  const recommandations: RecommandationAction[] = dto.recommandations.map((action) => ({
+    domaine: domaineConnu(action.domaine),
+    typeExercice: valeurConnue(TYPES, action.type_exercice, "Type d'exercice recommandé"),
+    action: action.action,
+    justification: action.justification,
+    priorite: action.priorite,
+  }));
+  if (recommandations.some((a) => a.priorite < 1 || a.priorite > 5)) {
+    throw new Error("Recommandation incomplète : priorité hors intervalle");
+  }
+  const priorites = recommandations.map((a) => a.priorite).sort((a, b) => a - b);
+  if (priorites.some((priorite, index) => priorite !== index + 1)) {
+    throw new Error("Recommandation incomplète : priorités non contiguës");
+  }
+  const referentiel = valeurConnue(REFERENTIELS, dto.referentiel, "Référentiel de recommandation");
+  return {
+    statut: valeurConnue(STATUTS_RECOMMANDATION, dto.statut, "Statut de recommandation"),
+    codeLangue: dto.code_langue,
+    referentiel,
+    niveauCible: dto.niveau_cible,
+    recommandations: [...recommandations].sort((a, b) => a.priorite - b.priorite),
+    resume: dto.resume,
+    confiance: dto.confiance,
+  };
 }
 
 export function toParcoursPersonnalise(dto: ParcoursPersonnaliseDto): ParcoursPersonnalise {
@@ -144,6 +286,7 @@ export function toParcoursPersonnalise(dto: ParcoursPersonnaliseDto): ParcoursPe
         premiereLecon: m.premiere_lecon,
         derniereLecon: m.derniere_lecon,
       })),
+    recommandation: dto.recommandation ? toRecommandationParcours(dto.recommandation) : null,
   };
 }
 

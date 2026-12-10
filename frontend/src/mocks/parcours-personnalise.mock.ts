@@ -1,19 +1,26 @@
 /*
- * Parcours personnalisé simulé (NEXT_PUBLIC_API_MOCK=true), au format des réponses attendues du backend.
- * Démo sans backend : l'avancement est gardé en mémoire le temps de la session (répondre aux exercices
- * de la leçon du jour fait avancer la leçon atteinte), et le chatbot répond par des règles simples.
+ * Parcours personnalisé simulé (preset NEXT_PUBLIC_MODE=demo), au format des réponses attendues du backend.
+ * L'avancement est gardé en mémoire le temps de la session (répondre aux exercices de la leçon du jour fait
+ * avancer la leçon atteinte). Le contenu est choisi dans `parcours-langues.ts` selon la langue du test simulé
+ * terminé, sinon selon le parcours réel de l'apprenant (fr, en, it, de, zh) ; le français reste le défaut des tests
+ * et de la démo sans backend ni test terminé.
  * Scénario de départ : NEXT_PUBLIC_PARCOURS_MOCK_SCENARIO (par défaut « passif »).
  */
 import { ApiError } from "@/lib/api-client";
+import { ERREURS_FREQUENTES, repererErreurs } from "@/lib/corrections-messages";
 import { delay } from "@/mocks/delay";
+import { packParcoursMock, PACKS_PARCOURS_MOCK, type CodeLangueParcoursMock } from "@/mocks/parcours-langues";
 import type {
   CorrectionExerciceDto,
+  CorrectionSepareeChatbotDto,
+  ExerciceCibleChatbotDto,
   ExerciceParcoursDto,
   LeconParcoursDto,
   MessageChatbotDto,
-  ModuleParcoursDto,
   ParcoursPersonnaliseDto,
+  RecommandationParcoursDto,
   ReponseChatbotDto,
+  TraductionSepareeChatbotDto,
 } from "@/services/parcours-personnalise.mapper";
 import type { ReponseExercice } from "@/types/parcours-personnalise";
 
@@ -35,85 +42,25 @@ const ID_PARCOURS = 7;
 /** Même seuil que celui proposé au backend pour déduire le statut du score. */
 const SEUIL_REUSSITE = 50;
 const LECONS_PAR_MODULE = 7;
-
-const MODULES: Omit<ModuleParcoursDto, "numero" | "premiere_lecon" | "derniere_lecon">[] = [
-  { titre: "Premiers contacts", description: "Saluer, se présenter, épeler son nom." },
-  { titre: "Vie quotidienne", description: "Parler de sa journée, de sa famille et de son logement." },
-  { titre: "Se déplacer et s'orienter", description: "Demander son chemin, prendre les transports." },
-  { titre: "Loisirs et goûts", description: "Exprimer ses goûts, proposer une sortie." },
-  { titre: "Travail et études", description: "Parler de son métier, de sa formation et de ses projets." },
-  { titre: "Santé et bien-être", description: "Décrire un symptôme, prendre rendez-vous." },
-  { titre: "Société et actualité", description: "Comprendre une information et réagir." },
-  { titre: "S'exprimer et argumenter", description: "Donner son opinion, nuancer, convaincre." },
-];
-const DERNIERE_LECON = MODULES.length * LECONS_PAR_MODULE;
-
-/* ---------- Banque de contenus (exercice.contenu), choisie selon le numéro de leçon ---------- */
-
-const CHOIX = [
-  { type: "GRAMMAIRE", intitule: "Le passé composé", consigne: "Choisissez la bonne forme.", enonce: "Hier, je ___ au cinéma.", choix: ["vais", "suis allé", "irai"], reponse: "suis allé", explication: "« Hier » situe l'action dans le passé : on emploie le passé composé, avec l'auxiliaire être pour « aller »." },
-  { type: "GRAMMAIRE", intitule: "Le futur proche", consigne: "Choisissez la bonne forme.", enonce: "Ce soir, nous ___ dîner chez des amis.", choix: ["allons", "sommes allés", "allions"], reponse: "allons", explication: "« Ce soir » annonce un futur proche : aller au présent + infinitif (« nous allons dîner »)." },
-  { type: "COMPREHENSION", intitule: "Lire une annonce", consigne: "« Le musée est ouvert du mardi au dimanche, de 10 h à 18 h. »", enonce: "Peut-on visiter le musée le lundi ?", choix: ["Oui", "Non", "Seulement le matin"], reponse: "Non", explication: "Le musée ouvre du mardi au dimanche : il est donc fermé le lundi." },
-  { type: "COMPREHENSION", intitule: "Comprendre un message", consigne: "« Rendez-vous devant la gare à 9 h, ne sois pas en retard ! »", enonce: "Où est le rendez-vous ?", choix: ["À la gare", "Au café", "À l'école"], reponse: "À la gare", explication: "Le message dit « devant la gare »." },
-] as const;
-
-const TEXTES = [
-  { intitule: "Les salutations", consigne: "Complétez la phrase.", enonce: "___, je m'appelle Marie.", reponses: ["Bonjour", "Bonsoir", "Salut"], explication: "On ouvre une présentation par une salutation : « Bonjour », « Bonsoir » ou « Salut »." },
-  { intitule: "Prendre rendez-vous", consigne: "Complétez avec le bon verbe.", enonce: "Je voudrais ___ un rendez-vous chez le médecin.", reponses: ["prendre"], explication: "On dit « prendre un rendez-vous »." },
-  { intitule: "Demander poliment", consigne: "Complétez avec « pouvoir » au conditionnel.", enonce: "___-vous m'indiquer la gare, s'il vous plaît ?", reponses: ["Pourriez"], explication: "« Pouvoir » au conditionnel avec « vous » : « pourriez ». Le conditionnel rend la demande polie." },
-  { intitule: "Au restaurant", consigne: "Complétez la commande.", enonce: "Je ___ un café, s'il vous plaît.", reponses: ["voudrais", "veux", "prends"], explication: "« Je voudrais » (conditionnel) est la forme la plus polie pour commander." },
-];
-
-const ECOUTES = [
-  { intitule: "Un message vocal", texte: "Bonjour, c'est Paul. Je serai en retard de dix minutes. À tout à l'heure !", question: "Que dit Paul ?", choix: ["Il annule le rendez-vous", "Il sera en retard", "Il est déjà arrivé"], reponse: "Il sera en retard", explication: "Paul dit : « Je serai en retard de dix minutes »." },
-  { intitule: "À la gare", texte: "Le train pour Lyon partira du quai numéro trois à quatorze heures.", question: "De quel quai part le train ?", choix: ["Quai 1", "Quai 3", "Quai 14"], reponse: "Quai 3", explication: "L'annonce dit « quai numéro trois » ; quatorze heures est l'horaire." },
-  { intitule: "La météo", texte: "Demain, il pleuvra le matin, puis le soleil reviendra l'après-midi.", question: "Quel temps fera-t-il demain après-midi ?", choix: ["Pluie", "Soleil", "Neige"], reponse: "Soleil", explication: "« Le soleil reviendra l'après-midi » ; la pluie, c'est le matin." },
-];
-
-const PRONONCIATIONS = [
-  { intitule: "Se présenter", phrase: "Bonjour, je m'appelle Marie et j'habite à Paris." },
-  { intitule: "Commander", phrase: "Je voudrais un café et un croissant, s'il vous plaît." },
-  { intitule: "Demander son chemin", phrase: "Excusez-moi, où se trouve la gare ?" },
-];
-
-const CONVERSATIONS = [
-  {
-    intitule: "Faire connaissance",
-    sujet: "Se présenter",
-    message_initial: "Bonjour ! Je suis votre professeur IA. Comment vous appelez-vous ?",
-    relances: ["Enchanté ! D'où venez-vous ?", "Et que faites-vous dans la vie ?", "Qu'aimez-vous faire le week-end ?"],
-  },
-  {
-    intitule: "Au restaurant",
-    sujet: "Commander un repas",
-    message_initial: "Bonsoir et bienvenue ! Vous avez choisi votre plat ?",
-    relances: ["Très bon choix. Et comme boisson ?", "Vous prendrez un dessert ?", "Parfait. Vous payez par carte ou en espèces ?"],
-  },
-  {
-    intitule: "Organiser une sortie",
-    sujet: "Proposer une activité",
-    message_initial: "Salut ! On sort ce week-end ? Qu'est-ce que tu proposes ?",
-    relances: ["Bonne idée ! Quel jour te convient ?", "À quelle heure on se retrouve ?", "Où est-ce qu'on se donne rendez-vous ?"],
-  },
-];
-
-const REDACTIONS = [
-  { intitule: "Raconter son week-end", enonce: "Racontez votre dernier week-end en quelques phrases : où étiez-vous, avec qui, qu'avez-vous fait ?" },
-  { intitule: "Écrire à un ami", enonce: "Écrivez un court message à un ami pour lui proposer une sortie samedi." },
-  { intitule: "Décrire sa ville", enonce: "Décrivez votre ville ou votre quartier : ce que vous aimez et ce que vous aimez moins." },
-];
-
-/* Rédaction : erreurs fréquentes que le professeur IA simulé sait repérer (le vrai correcteur est le LLM). */
-const ERREURS_FREQUENTES: { motif: RegExp; correction: string; explication: string }[] = [
-  { motif: /\bj'ai allée?s?(?![\p{L}])/iu, correction: "je suis allé(e)", explication: "« Aller » se conjugue avec l'auxiliaire être au passé composé." },
-  { motif: /\bil faut que je vais\b/i, correction: "il faut que j'aille", explication: "Après « il faut que », on emploie le subjonctif." },
-  { motif: /\bsi j'aurais\b/i, correction: "si j'avais", explication: "Après « si », on n'emploie pas le conditionnel mais l'imparfait." },
-  { motif: /\bmalgré que\b/i, correction: "bien que", explication: "« Malgré que » est à éviter : on écrit « bien que » + subjonctif." },
-  { motif: /\bje suis d'accord à(?![\p{L}])/iu, correction: "je suis d'accord avec", explication: "On est d'accord « avec » quelqu'un." },
-  { motif: /(?<![\p{L}])ça va bien\b/iu, correction: "je vais bien", explication: "Dans un texte écrit, préférez « je vais bien »." },
-];
-
 const RANGS = ["choix", "texte", "ecoute", "prononciation", "conversation", "redaction"] as const;
+
+/* ---------- Langue du parcours simulé (alignée sur le parcours réel de l'apprenant) ---------- */
+
+let codeLangue: CodeLangueParcoursMock = "fr";
+const pack = () => PACKS_PARCOURS_MOCK[codeLangue];
+const DERNIERE_LECON = PACKS_PARCOURS_MOCK.fr.modules.length * LECONS_PAR_MODULE;
+
+/** Choisis la langue des contenus simulés. Un code inconnu laisse le français. */
+export function choisirLangueParcoursMock(langue: string | undefined | null): CodeLangueParcoursMock {
+  codeLangue = packParcoursMock(langue).code;
+  return codeLangue;
+}
+
+export function langueParcoursMockActuelle(): CodeLangueParcoursMock {
+  return codeLangue;
+}
+
+/* ---------- Banque de contenus (exercice.contenu), choisie selon la langue et le numéro de leçon ---------- */
 
 interface ExerciceMock {
   ligne: Omit<ExerciceParcoursDto, "statut" | "score_obtenu">;
@@ -128,42 +75,43 @@ function exerciceMock(lecon: number, rang: number): ExerciceMock {
   const id = lecon * 10 + rang + 1;
   const pick = <T,>(liste: readonly T[]) => liste[(lecon + rang) % liste.length];
   const base = { id_parcours_exercice: id, id_exercice: 1000 + id, numero_lecon: lecon, difficulte: Math.min(5, 1 + Math.floor(lecon / 12)) };
+  const contenus = pack();
   switch (RANGS[rang]) {
     case "choix": {
-      const c = pick(CHOIX);
-      return { ligne: { ...base, type: c.type, intitule: c.intitule }, contenu: { format: "choix", consigne: c.consigne, enonce: c.enonce, choix: c.choix }, attendu: [c.reponse], explication: c.explication };
+      const c = pick(contenus.choix);
+      return { ligne: { ...base, type: c.type, intitule: c.intitule }, contenu: { format: "choix", consigne: c.consigne, enonce: c.enonce, choix: [...c.choix] }, attendu: [c.reponse], explication: c.explication };
     }
     case "texte": {
-      const t = pick(TEXTES);
-      return { ligne: { ...base, type: "VOCABULAIRE", intitule: t.intitule }, contenu: { format: "texte", consigne: t.consigne, enonce: t.enonce }, attendu: t.reponses, explication: t.explication };
+      const t = pick(contenus.textes);
+      return { ligne: { ...base, type: "VOCABULAIRE", intitule: t.intitule }, contenu: { format: "texte", consigne: t.consigne, enonce: t.enonce }, attendu: [...t.reponses], explication: t.explication };
     }
     case "ecoute": {
-      const e = pick(ECOUTES);
+      const e = pick(contenus.ecoutes);
       return {
         ligne: { ...base, type: "ECOUTE", intitule: e.intitule },
-        contenu: { format: "ecoute", consigne: "Écoutez l'extrait, puis répondez.", question: e.question, choix: e.choix, audio_url: null, texte_audio: e.texte },
+        contenu: { format: "ecoute", consigne: contenus.messages.consigneEcoute, question: e.question, choix: [...e.choix], audio_url: null, texte_audio: e.texte },
         attendu: [e.reponse],
         explication: e.explication,
       };
     }
     case "prononciation": {
-      const p = pick(PRONONCIATIONS);
-      return { ligne: { ...base, type: "ORAL", intitule: p.intitule }, contenu: { format: "prononciation", consigne: "Lisez la phrase à voix haute.", phrase: p.phrase }, attendu: [p.phrase] };
+      const p = pick(contenus.prononciations);
+      return { ligne: { ...base, type: "ORAL", intitule: p.intitule }, contenu: { format: "prononciation", consigne: contenus.messages.consignePrononciation, phrase: p.phrase }, attendu: [p.phrase] };
     }
     case "redaction": {
-      const r = pick(REDACTIONS);
+      const r = pick(contenus.redactions);
       // Le backend n'a pas encore de type « expression écrite » : la rédaction est rangée en grammaire
       return {
         ligne: { ...base, type: "GRAMMAIRE", intitule: `Expression écrite : ${r.intitule.toLowerCase()}` },
-        contenu: { format: "redaction", consigne: "Rédigez votre réponse ; le professeur IA la corrigera.", enonce: r.enonce, mots_minimum: 25 },
+        contenu: { format: "redaction", consigne: contenus.messages.consigneRedaction, enonce: r.enonce, mots_minimum: 25 },
         attendu: [],
       };
     }
     default: {
-      const c = pick(CONVERSATIONS);
+      const c = pick(contenus.conversations);
       return {
         ligne: { ...base, type: "ORAL", intitule: c.intitule },
-        contenu: { format: "conversation", consigne: "Discutez avec le professeur IA, à l'écrit ou à la voix.", sujet: c.sujet, message_initial: c.message_initial, echanges_minimum: 3 },
+        contenu: { format: "conversation", consigne: contenus.messages.consigneConversation, sujet: c.sujet, message_initial: c.message_initial, echanges_minimum: 3 },
         attendu: [],
       };
     }
@@ -175,10 +123,26 @@ function exerciceMock(lecon: number, rang: number): ExerciceMock {
 let scenario: ScenarioParcoursMock = (scenarioConfigure as ScenarioParcoursMock | undefined) ?? "passif";
 let leconAtteinte = 0;
 const scores = new Map<number, number>();
+/** Recommandation « persistée » le temps de la session de démonstration, comme dans parcours.recommandation_ia. */
+let recommandationDemo: RecommandationParcoursDto | null = null;
+
+function enveloppeRecommandation(): RecommandationParcoursDto {
+  const contenus = pack();
+  return {
+    statut: "COMPLET",
+    code_langue: contenus.code,
+    referentiel: contenus.cadre,
+    niveau_cible: contenus.cadre === "HSK" ? "HSK 3" : "B1",
+    recommandations: contenus.recommandations.map((action, index) => ({ ...action, priorite: index + 1 })),
+    resume: contenus.resumeRecommandation,
+    confiance: 0.78,
+  };
+}
 
 function initialiser() {
   leconAtteinte = scenario === "actif" ? 56 : 23;
   scores.clear();
+  recommandationDemo = null;
   for (let lecon = 1; lecon <= leconAtteinte; lecon++) {
     for (let rang = 0; rang < RANGS.length; rang++) {
       const id = lecon * 10 + rang + 1;
@@ -190,9 +154,10 @@ function initialiser() {
 }
 initialiser();
 
-/** Change de scénario et remet l'avancement à zéro (tests, démonstration). */
-export function choisirScenarioParcoursMock(choix: ScenarioParcoursMock) {
+/** Change de scénario et remet l'avancement à zéro (tests, démonstration). Le français reste le défaut. */
+export function choisirScenarioParcoursMock(choix: ScenarioParcoursMock, langue: string = "fr") {
   scenario = choix;
+  choisirLangueParcoursMock(langue);
   initialiser();
 }
 
@@ -215,23 +180,27 @@ async function repondreExercices(idParcours: number) {
   if (idParcours !== ID_PARCOURS) throw new ApiError(404, "Parcours introuvable");
 }
 
-/** Compare sans accents, majuscules, apostrophes ni ponctuation. */
+/** Compare sans accents, majuscules, apostrophes ni ponctuation (conserve les caractères chinois). */
 export function normaliserReponse(texte: string): string {
   return texte
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[’']/g, " ")
-    .replace(/[^a-z0-9 -]/g, "")
+    .replace(/[^\p{L}\p{N} -]/gu, "")
     .replace(/\s+/g, " ")
     .trim();
 }
 
 /** Part des mots de la phrase attendue retrouvés dans la transcription, en pourcentage. */
 export function scorePrononciation(attendue: string, dite: string): number {
-  const mots = normaliserReponse(attendue).split(" ");
-  const dits = new Set(normaliserReponse(dite).split(" "));
-  return Math.round((mots.filter((m) => dits.has(m)).length / mots.length) * 100);
+  const cible = normaliserReponse(attendue);
+  const dictee = normaliserReponse(dite);
+  // Le mandarin ne sépare pas les mots : on compare les caractères.
+  const elements = cible.includes(" ") ? cible.split(" ") : [...cible];
+  const entendus = new Set(dictee.includes(" ") ? dictee.split(" ") : [...dictee]);
+  if (elements.length === 0) return 0;
+  return Math.round((elements.filter((element) => entendus.has(element)).length / elements.length) * 100);
 }
 
 /** Même règle que backend/app/services/phase_parcours.py : passive jusqu'à la leçon 49, active ensuite. */
@@ -246,37 +215,60 @@ export const ERREURS_MAX_PHASE_PASSIVE = 3;
  * atteinte — en phase passive, les erreurs essentielles seulement ; en phase active, toutes les erreurs et le texte
  * entièrement corrigé (`reformulation`). Le score, lui, ne dépend que du texte.
  */
-export function corrigerRedaction(texte: string, motsMinimum: number, leconAtteinte: number): Omit<CorrectionExerciceDto, "statut"> {
+export function corrigerRedaction(
+  texte: string,
+  motsMinimum: number,
+  leconAtteinte: number,
+  codeLangue: string = langueParcoursMockActuelle(),
+): Omit<CorrectionExerciceDto, "statut"> {
+  const contenus = packParcoursMock(codeLangue);
+  const { messages } = contenus;
+  const estFrancais = contenus.code === "fr";
   const phase = phaseDe(leconAtteinte);
   const propre = texte.trim();
   const mots = propre.split(/\s+/).filter(Boolean);
+  // Le mandarin ne sépare pas les mots : on compte les caractères chinois pour la longueur.
+  const nombre = estFrancais || contenus.code !== "zh"
+    ? mots.length
+    : [...propre].filter((caractere) => /\p{Script=Han}/u.test(caractere)).length;
   const erreurs: NonNullable<CorrectionExerciceDto["erreurs"]> = [];
 
-  for (const { motif, correction, explication } of ERREURS_FREQUENTES) {
-    const trouve = propre.match(motif);
-    if (trouve) erreurs.push({ extrait: trouve[0], correction, explication });
+  if (estFrancais) {
+    for (const { motif, correction, explication } of ERREURS_FREQUENTES) {
+      const trouve = propre.match(motif);
+      if (trouve) erreurs.push({ extrait: trouve[0], correction, explication });
+    }
   }
-  if (/^[a-zà-ÿ]/.test(propre)) {
-    erreurs.push({ extrait: mots[0], correction: mots[0].charAt(0).toUpperCase() + mots[0].slice(1), explication: "Une phrase commence par une majuscule." });
+  // Le mandarin n'a pas de majuscules : seul le point final est contrôlé.
+  if (contenus.code !== "zh" && (estFrancais ? /^[a-zà-ÿ]/ : /^\p{Ll}/u).test(propre)) {
+    erreurs.push({
+      extrait: mots[0],
+      correction: mots[0].charAt(0).toUpperCase() + mots[0].slice(1),
+      explication: messages.majusculeExplication,
+    });
   }
-  if (!/[.!?…]$/.test(propre)) {
-    erreurs.push({ extrait: mots.at(-1) ?? "", correction: `${mots.at(-1) ?? ""}.`, explication: "Terminez chaque phrase par un point." });
+  if (!/[.!?…。！？]$/.test(propre)) {
+    erreurs.push({ extrait: mots.at(-1) ?? "", correction: `${mots.at(-1) ?? ""}${messages.pointFinal}`, explication: messages.pointExplication });
   }
 
   const pointsForts: string[] = [];
-  if (mots.length >= motsMinimum) pointsForts.push(`Texte assez développé (${mots.length} mots).`);
-  if (/\b(mais|parce que|donc|puis|ensuite|car|alors)\b/i.test(propre)) pointsForts.push("Vous reliez vos idées avec des connecteurs (mais, parce que, ensuite…).");
-  if (/\b(ai|as|a|avons|avez|ont|suis|es|est|sommes|êtes|sont)\s+\p{L}+(é|i|is|it|u)e?s?\b/iu.test(propre)) pointsForts.push("Vous employez le passé composé.");
+  if (nombre >= motsMinimum) pointsForts.push(messages.texteDeveloppe(nombre));
+  if (estFrancais) {
+    if (/\b(mais|parce que|donc|puis|ensuite|car|alors)\b/i.test(propre)) pointsForts.push("Vous reliez vos idées avec des connecteurs (mais, parce que, ensuite…).");
+    if (/\b(ai|as|a|avons|avez|ont|suis|es|est|sommes|êtes|sont)\s+\p{L}+(é|i|is|it|u)e?s?\b/iu.test(propre)) pointsForts.push("Vous employez le passé composé.");
+  }
 
-  const manque = Math.max(0, motsMinimum - mots.length);
+  const manque = Math.max(0, motsMinimum - nombre);
   const score = Math.max(0, Math.min(100, 100 - erreurs.length * 15 - Math.ceil((manque / motsMinimum) * 50)));
 
   // Phase active : le texte entièrement corrigé, pour que l'apprenant compare avec le sien
   let reformulation: string | null = null;
   if (phase === "ACTIVE" && erreurs.length > 0) {
-    reformulation = ERREURS_FREQUENTES.reduce((t, { motif, correction }) => t.replace(motif, correction), propre);
+    reformulation = estFrancais
+      ? ERREURS_FREQUENTES.reduce((t, { motif, correction }) => t.replace(motif, correction), propre)
+      : propre;
     reformulation = reformulation.charAt(0).toUpperCase() + reformulation.slice(1);
-    if (!/[.!?…]$/.test(reformulation)) reformulation += ".";
+    if (!/[.!?…。！？]$/.test(reformulation)) reformulation += messages.pointFinal;
   }
 
   return {
@@ -285,47 +277,50 @@ export function corrigerRedaction(texte: string, motsMinimum: number, leconAttei
     phase,
     lecon_atteinte: leconAtteinte,
     reformulation,
-    commentaire:
-      score >= 80
-        ? "Très bon texte, clair et bien construit."
-        : score >= SEUIL_REUSSITE
-          ? "Bon travail ! Quelques points sont à corriger."
-          : "Votre texte doit être complété et corrigé.",
+    commentaire: score >= 80 ? messages.texteBon : score >= SEUIL_REUSSITE ? messages.texteMoyen : messages.texteFaible,
     points_forts: pointsForts,
     erreurs: phase === "PASSIVE" ? erreurs.slice(0, ERREURS_MAX_PHASE_PASSIVE) : erreurs,
     conseil:
       manque > 0
-        ? `Développez davantage : écrivez au moins ${motsMinimum} mots (il en manque ${manque}).`
+        ? messages.texteManque(motsMinimum, manque)
         : erreurs.length > 0
           ? phase === "PASSIVE"
-            ? "Relisez la leçon du jour à voix haute : ces formes deviendront naturelles."
-            : "Comparez votre texte à la version corrigée, puis réécrivez-le sans la regarder."
-          : "Essayez maintenant d'ajouter une opinion personnelle (« À mon avis… »).",
+            ? messages.conseilRelire
+            : messages.conseilComparer
+          : messages.conseilOpinion,
   };
+}
+
+/** Traduction et explication de démonstration : une paire par réponse du tuteur, sans modèle de langue. */
+function traductionDemo(reponse: string): { traduction: string; explication: string } {
+  const { messages } = pack();
+  return { traduction: messages.traductionPrefix(reponse), explication: messages.traductionExplication };
 }
 
 export const parcoursPersonnaliseMock = {
   async enCours(): Promise<ParcoursPersonnaliseDto> {
     await repondre();
+    const contenus = pack();
     return {
       id_parcours: ID_PARCOURS,
       statut: "EN_COURS",
       date_creation: "2026-10-02T09:30:00Z",
-      code_langue: "fr",
-      libelle_langue: "Français",
-      cadre: "CECRL",
-      niveaux_cadre: ["A1", "A2", "B1", "B2", "C1", "C2"],
-      niveau_depart: "A2",
-      niveau_vise: "B1",
+      code_langue: contenus.code,
+      libelle_langue: contenus.libelle,
+      cadre: contenus.cadre,
+      niveaux_cadre: [...contenus.niveaux],
+      niveau_depart: contenus.cadre === "HSK" ? "HSK 2" : "A2",
+      niveau_vise: contenus.cadre === "HSK" ? "HSK 3" : "B1",
       lecon_atteinte: leconAtteinte,
       phase: phaseDe(leconAtteinte),
       est_lecon_de_revision: leconAtteinte >= 50 && leconAtteinte % 7 === 0,
-      modules: MODULES.map((m, i) => ({
+      modules: contenus.modules.map((m, i) => ({
         ...m,
         numero: i + 1,
         premiere_lecon: i * LECONS_PAR_MODULE + 1,
         derniere_lecon: (i + 1) * LECONS_PAR_MODULE,
       })),
+      recommandation: recommandationDemo,
     };
   },
 
@@ -343,7 +338,7 @@ export const parcoursPersonnaliseMock = {
     return {
       numero_lecon: numero,
       est_lecon_de_revision: numero >= 50 && numero % 7 === 0,
-      code_langue: "fr",
+      code_langue: pack().code,
       exercices: RANGS.map((_, rang) => {
         const exercice = exerciceMock(numero, rang);
         return { ...ligneAvecStatut(exercice), contenu: JSON.stringify(exercice.contenu) };
@@ -358,6 +353,7 @@ export const parcoursPersonnaliseMock = {
     if (lecon > leconAtteinte || !RANGS[rang]) throw new ApiError(403, "Exercice indisponible");
     const exercice = exerciceMock(lecon, rang);
 
+    const { messages } = pack();
     let correction: Omit<CorrectionExerciceDto, "statut">;
     if (reponse.format === "conversation") {
       const contenu = exercice.contenu as { echanges_minimum: number };
@@ -368,12 +364,9 @@ export const parcoursPersonnaliseMock = {
         mode_correction: "IA",
         phase: phaseDe(leconAtteinte),
         lecon_atteinte: leconAtteinte,
-        commentaire:
-          score >= SEUIL_REUSSITE
-            ? "Belle conversation ! Vos réponses étaient claires et adaptées."
-            : "Continuez l'échange : répondez à au moins trois questions du professeur.",
-        points_forts: tours > 0 ? ["Vous avez répondu dans la langue étudiée."] : [],
-        conseil: "Essayez de poser vous aussi une question au professeur.",
+        commentaire: score >= SEUIL_REUSSITE ? messages.conversationOk : messages.conversationKo,
+        points_forts: tours > 0 ? [messages.pointFortConversation] : [],
+        conseil: messages.conseilConversation,
       };
     } else if (reponse.format === "redaction") {
       correction = corrigerRedaction(reponse.reponse, (exercice.contenu as { mots_minimum: number }).mots_minimum, leconAtteinte);
@@ -383,7 +376,7 @@ export const parcoursPersonnaliseMock = {
         score_obtenu: score,
         mode_correction: "AUTOMATIQUE",
         commentaire:
-          score >= 80 ? "Très bonne prononciation !" : score >= SEUIL_REUSSITE ? "Bien ! Quelques mots ne sont pas reconnus." : "Réessayez en articulant chaque mot.",
+          score >= 80 ? messages.prononciationBon : score >= SEUIL_REUSSITE ? messages.prononciationMoyen : messages.prononciationFaible,
       };
     } else {
       // Correction déterministe (US43-BE) : comparaison avec la réponse attendue, jamais envoyée avant la réponse
@@ -391,7 +384,7 @@ export const parcoursPersonnaliseMock = {
       correction = {
         score_obtenu: juste ? 100 : 0,
         mode_correction: "AUTOMATIQUE",
-        commentaire: juste ? "Bonne réponse !" : "Ce n'est pas la bonne réponse.",
+        commentaire: juste ? messages.bonneReponse : messages.mauvaiseReponse,
         reponse_attendue: juste ? null : exercice.attendu[0],
         explication: exercice.explication ?? null,
       };
@@ -405,16 +398,62 @@ export const parcoursPersonnaliseMock = {
     return { statut: statutDe(correction.score_obtenu), ...correction };
   },
 
-  /** Professeur IA simulé : réagit puis relance avec une question liée au sujet de la conversation. */
+  /** Recommandations simulées : même enveloppe que le backend, conservée jusqu'au changement de scénario. */
+  async recommandations(idParcours: number): Promise<RecommandationParcoursDto> {
+    await repondre();
+    if (idParcours !== ID_PARCOURS) throw new ApiError(404, "Parcours introuvable");
+    recommandationDemo = enveloppeRecommandation();
+    return recommandationDemo;
+  },
+
+  /** Tuteur IA simulé : réagit puis relance avec une question liée au sujet de la conversation. */
   async chatbot({ message, historique }: MessageChatbotDto): Promise<ReponseChatbotDto> {
     await delay(500);
-    const conversation = CONVERSATIONS.find((c) => c.message_initial === historique[0]?.contenu) ?? CONVERSATIONS[0];
+    const contenus = pack();
+    const conversation = contenus.conversations.find((c) => c.message_initial === historique[0]?.contenu) ?? contenus.conversations[0];
     const tour = historique.filter((m) => m.role === "apprenant").length;
+    // Les règles de `repererErreurs` sont spécifiques au français ; on ne les applique qu'à ce paquet.
+    const corrections = contenus.code === "fr" ? repererErreurs(message).slice(0, 3) : [];
     if (normaliserReponse(message).split(" ").length < 2) {
-      return { reponse: "Pouvez-vous répondre avec une phrase complète ? Par exemple : « Je m'appelle… »." };
+      const reponse = contenus.messages.reponseCourte;
+      return { reponse, corrections, ...traductionDemo(reponse) };
     }
-    const reaction = ["Très bien !", "D'accord, merci.", "Intéressant !"][tour % 3];
-    const relance = conversation.relances[tour] ?? "Merci pour cet échange, vous pouvez terminer la conversation.";
-    return { reponse: `${reaction} ${relance}` };
+    const reaction = contenus.messages.reactions[tour % contenus.messages.reactions.length];
+    const relance = conversation.relances[tour] ?? contenus.messages.relanceFin;
+    const reponse = `${reaction} ${relance}`;
+    return { reponse, corrections, ...traductionDemo(reponse) };
+  },
+
+  /** Correction séparée simulée : même détection d'erreurs, contrat public du relais backend. */
+  async corrigerChatbot({ message }: MessageChatbotDto): Promise<CorrectionSepareeChatbotDto> {
+    await delay(200);
+    const corrections = pack().code === "fr" ? repererErreurs(message) : [];
+    return {
+      corrections: corrections.slice(0, 3).map((correction) => ({ type: "grammaire" as const, ...correction })),
+      version_prompt: "chatbot/correction@1.0.0",
+    };
+  },
+
+  /** Traduction séparée simulée : l'identifiant de message est renvoyé tel quel. */
+  async traduireChatbot(idMessage: string, message: string): Promise<TraductionSepareeChatbotDto> {
+    await delay(200);
+    return {
+      id_message: idMessage,
+      ...traductionDemo(message),
+      version_prompt: "chatbot/traduction@1.0.0",
+    };
+  },
+
+  /** Exercice ciblé simulé : aucun LLM, mais la même forme que le contrat public backend. */
+  async exerciceChatbot(typeErreur: string, erreur: string): Promise<ExerciceCibleChatbotDto> {
+    await delay(200);
+    const { messages } = pack();
+    return {
+      id_exercice: 901,
+      enonce: messages.exerciceCibleEnonce(erreur),
+      consigne: messages.exerciceCibleConsigne(typeErreur),
+      descripteur_id: messages.descripteurId,
+      niveau: pack().cadre === "HSK" ? "HSK 1" : "A1",
+    };
   },
 };

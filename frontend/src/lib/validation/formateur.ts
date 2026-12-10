@@ -16,6 +16,6 @@ export function validateFormateur(values: FormateurFormValues): FieldErrors<Form
       values.certifications.trim().length > CERTIFICATIONS_MAX
         ? `Les certifications ne doivent pas dépasser ${CERTIFICATIONS_MAX} caractères.`
         : undefined,
-    idLangues: values.idLangues.length === 0 ? "Choisissez au moins une langue enseignée." : undefined,
+    idLangue: values.idLangue === null ? "Choisissez la langue enseignée." : undefined,
   });
 }

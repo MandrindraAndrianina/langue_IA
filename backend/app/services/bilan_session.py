@@ -10,7 +10,6 @@ from enum import StrEnum
 from uuid import uuid4
 
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 
 from app.core.database import SessionLocal
 from app.models import BilanSession, Formateur, Parcours, TestDiagnostic, Utilisateur
@@ -112,20 +111,17 @@ def _bilan_out(bilan: BilanSession) -> BilanSessionOut:
 
 
 def lister_bilans_formateur(id_formateur: int) -> list[BilanFormateurOut]:
-    """Bilans des apprenants pour les langues enseignées par le formateur (les plus récents d'abord)."""
+    """Bilans des apprenants pour la langue enseignée par le formateur (les plus récents d'abord)."""
     with SessionLocal() as db:
-        formateur = db.scalar(
-            select(Formateur)
-            .where(Formateur.id_user == id_formateur)
-            .options(selectinload(Formateur.langues_enseignees))
-        )
-        codes = [langue.code for langue in (formateur.langues_enseignees if formateur else [])]
-        if not codes:
+        formateur = db.get(Formateur, id_formateur)
+        # Un formateur n'enseigne qu'une langue ; sans langue choisie, il n'a aucun bilan à consulter.
+        code_langue = formateur.langue_enseignee.code if formateur and formateur.langue_enseignee else None
+        if code_langue is None:
             return []
         lignes = db.execute(
             select(BilanSession, Utilisateur)
             .join(Utilisateur, Utilisateur.id_user == BilanSession.id_apprenant)
-            .where(BilanSession.code_langue.in_(codes))
+            .where(BilanSession.code_langue == code_langue)
             .order_by(BilanSession.date_creation.desc(), BilanSession.id_bilan.desc())
             .limit(100)
         ).all()
