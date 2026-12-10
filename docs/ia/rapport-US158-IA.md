@@ -43,17 +43,18 @@ Au terme d'une session de conversation, produire un bilan exploitable par le for
   session (`useBilanSession`, `bilan.service.ts`, `bilan.mapper.ts`, `types/bilan.ts`).
 - Page formateur : la section « Bilan réel des sessions » de `SyntheseErreursView` affiche les bilans enregistrés
   (apprenant, langue, niveau, date, erreurs, exemples, conseils) ; la synthèse simulée de classe reste séparée.
-- Mocks de démonstration (`bilan.mock.ts`) et contrat mis à jour (`docs/api/contrat-frontend.md`, `endpoints.ts`).
+- Mocks de démonstration (`bilan.mock.ts`, le bilan créé est ajouté en tête de la liste du formateur simulé) et
+  contrat mis à jour (`docs/api/contrat-frontend.md`, `endpoints.ts`).
 
 ## 3. Vérifications
 
 | Contrôle | Résultat |
 |---|---|
 | `ruff check .` et `ruff format --check .` (backend et IA) | OK |
-| `pytest tests/test_bilan_session.py` (backend) | 16 tests passent |
+| `pytest tests/test_bilan_session.py` (backend) | 17 tests passent |
 | `pytest` backend complet avec couverture | tous les tests passent ; couverture 96,5 % |
 | `pytest` service IA complet avec couverture | tous les tests passent ; couverture 97,0 % |
-| `npm run check` (frontend) | typecheck, lint et 379 tests Jest passent |
+| `npm run check` (frontend) | typecheck, lint et 380 tests Jest passent |
 | `npm run test:e2e` (frontend, `--workers=2`) | 346 tests passent, 16 ignorés (déjà `skip`), aucun échec |
 | Migration Alembic | appliquée par la base de test à chaque exécution (upgrade `head`) |
 
@@ -81,3 +82,62 @@ une fois le fichier mis de côté, comme dans le conteneur CI.
 - Le bilan n'est demandé que depuis une session de conversation d'un parcours ; le chat de démonstration hors parcours
   reste sans bilan.
 - ClickUp et la PR restent à mettre à jour à la main, avec le lien de la PR.
+
+## 6. Recette dans le navigateur
+
+### 6.1 Ce qui change à l'écran
+
+| Avant US158 | Après US158 |
+|---|---|
+| La fin d'une session de conversation n'envoyait rien au service IA. | « Terminer et évaluer la conversation » demande aussi le bilan, en parallèle de l'évaluation. |
+| Aucune table de bilan. | Table `bilan_session` (0 à 3 erreurs, langue et niveau, parcours facultatif). |
+| Page formateur « Synthèse des erreurs » : uniquement la synthèse simulée de la classe. | La même page ajoute la section **« Bilan réel des sessions »** : apprenant, langue, niveau, date, erreurs, exemples et conseils, pour les langues enseignées. |
+
+La route IA `POST /bilan/session` et la route backend `POST /api/v1/parcours/{id}/bilan` ne se voient pas directement
+dans l'interface : le seul écran qui change est celui du formateur.
+
+### 6.2 Mode démonstration (sans backend, 2 minutes)
+
+Les valeurs par défaut de `make dev` posent `NEXT_PUBLIC_API_MOCK=true` : tout le parcours est simulé.
+
+1. `make dev` depuis Git Bash, puis ouvrir <http://localhost:3000>.
+2. Se connecter en **apprenant** : `apprenant@digitheque.mg` / `Demo2026`.
+3. Menu **Mon parcours** → **Continuer la leçon** (leçon 23) → 5e exercice, de type **ORAL** (conversation avec le
+   professeur IA).
+4. Écrire au moins trois réponses, puis cliquer **Terminer et évaluer la conversation**.
+5. Se déconnecter, puis se connecter en **formateur** : `formateur@digitheque.mg` / `Demo2026`.
+6. Ouvrir **Synthèse des erreurs** : une carte « Rova RAKOTO · Français · B1 · aujourd'hui » apparaît en tête de
+   **Bilan réel des sessions**, avec les deux erreurs de démonstration.
+
+À savoir : rester dans le même onglet (une déconnexion passe par la navigation interne). Le mock garde la session en
+mémoire : un rechargement complet de page réinitialise la liste. Les erreurs affichées sont fixes (jeu de démonstration),
+pas une analyse réelle de la conversation.
+
+### 6.3 Mode réel (backend + PostgreSQL + service IA)
+
+Le parcours personnalisé lui-même est encore simulé dans l'interface (`NEXT_PUBLIC_PARCOURS_MOCK`), et les routes de
+lecture du parcours (`GET /parcours/en-cours`, exercices, leçon) ne sont pas encore livrées. Le chemin complet
+« conversation réelle → bilan enregistré » ne peut donc pas encore être parcouru à la souris : il est couvert par les
+tests backend (`backend/tests/test_bilan_session.py`) et par les tests du service IA.
+
+Pour vérifier la persistance et l'écran formateur avec la vraie API :
+
+1. Démarrer la pile avec l'API réelle : `NEXT_PUBLIC_API_MOCK=false make dev`.
+2. Avoir un parcours en base pour l'apprenant de démonstration (créé par le futur module parcours ; en attendant, un
+   parcours de test peut être inséré comme dans `creer_parcours` de `backend/tests/test_bilan_session.py`).
+3. Dans le navigateur, ouvrir <http://localhost:8000/docs>, se connecter avec `POST /api/v1/auth/login`
+   (`apprenant@digitheque.mg`), puis `POST /api/v1/parcours/{id_parcours}/bilan` avec un historique de conversation ;
+   la réponse `201` contient les erreurs validées et enregistrées.
+4. Se connecter en formateur dans l'application et ouvrir **Synthèse des erreurs** : le bilan apparaît dans
+   **Bilan réel des sessions** (le formateur de démonstration enseigne le français et l'anglais).
+5. Contrôles négatifs utiles : un autre apprenant sur ce parcours renvoie `404`, un historique vide `422`, et un arrêt du
+   service IA `503` sans ligne créée.
+
+### 6.4 Vérification automatisée
+
+- `make test` (ou la commande pytest ciblée du `AGENTS.md`) : contrat, autorisation, erreurs IA, persistance et lecture
+  formateur (`backend/tests/test_bilan_session.py`).
+- `make test-ia` : schéma strict du bilan, 0 à 3 erreurs et titres uniques (`ia-service/tests/test_bilan.py`).
+- `cd frontend && npm test -- src/services/__tests__/bilan.service.test.ts` : appel HTTP, bornage de l'historique et
+  boucle de démonstration (le bilan créé apparaît chez le formateur simulé).
+
