@@ -1,9 +1,18 @@
 "use client";
 
+import { useBilansFormateur } from "@/hooks/useBilan";
+import { formatDateCourte } from "@/lib/date";
+import { libelleLangue } from "@/lib/languages";
+import { messageErreurParcours } from "@/lib/parcours-personnalise";
 import { ERREURS_SIMULEES, type ErreurRecurrente } from "@/mocks/synthese-erreurs-formateur.mock";
 
-/** US52-FE — Page formateur : les trois erreurs récurrentes, leur impact et des conseils. Données simulées. */
+/**
+ * US52-FE — Page formateur : les trois erreurs récurrentes de la classe (données simulées).
+ * US158 — Section « Bilan réel des sessions » : bilans enregistrés pour les langues enseignées par le formateur.
+ */
 export default function SyntheseErreursView({ erreurs = ERREURS_SIMULEES }: { erreurs?: ErreurRecurrente[] }) {
+  const bilans = useBilansFormateur();
+
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <header>
@@ -34,12 +43,52 @@ export default function SyntheseErreursView({ erreurs = ERREURS_SIMULEES }: { er
         </ol>
       </section>
 
-      <section aria-labelledby="titre-bilan-reel" className="card" aria-disabled="true">
-        <h2 id="titre-bilan-reel" className="flex items-center gap-3 text-h3 text-content">
-          Bilan réel des sessions
-          <span className="rounded-full bg-background px-2.5 py-0.5 text-small font-semibold text-content-secondary">Bientôt</span>
-        </h2>
-        <p className="mt-2 text-content-secondary">Le bilan réel des erreurs sera disponible après la livraison du bilan des sessions.</p>
+      <section aria-labelledby="titre-bilan-reel" className="space-y-4">
+        <h2 id="titre-bilan-reel" className="text-h3 text-content">Bilan réel des sessions</h2>
+        <p className="text-small text-content-secondary">
+          Erreurs récurrentes relevées par le professeur IA à la fin des sessions de conversation, pour les langues
+          que vous enseignez.
+        </p>
+
+        {bilans.isPending && <p className="text-content-secondary">Chargement des bilans…</p>}
+        {bilans.isError && (
+          <p role="alert" className="msg-error">
+            {messageErreurParcours(bilans.error, "Le bilan des sessions")}
+          </p>
+        )}
+        {bilans.isSuccess && bilans.data.length === 0 && (
+          <p className="text-content-secondary">Aucun bilan de session pour le moment.</p>
+        )}
+        {bilans.isSuccess && bilans.data.length > 0 && (
+          <ul className="space-y-4">
+            {bilans.data.map((bilan) => (
+              <li key={bilan.idBilan} className="card">
+                <p className="text-small text-content-secondary">
+                  {bilan.prenomApprenant} {bilan.nomApprenant} · {libelleLangue(bilan.codeLangue)} · {bilan.niveau} ·{" "}
+                  <time dateTime={bilan.dateCreation}>{formatDateCourte(bilan.dateCreation)}</time>
+                </p>
+                {bilan.erreurs.length === 0 ? (
+                  <p className="mt-2 text-content">Aucune erreur récurrente relevée dans cette session.</p>
+                ) : (
+                  <ol className="mt-2 space-y-3">
+                    {bilan.erreurs.map((erreur, index) => (
+                      <li key={`${bilan.idBilan}-${index}`}>
+                        <h3 className="text-h3 text-content">{erreur.titre}</h3>
+                        <p className="text-small text-content-secondary">{erreur.domaine}</p>
+                        <p className="mt-1 text-content">
+                          <span className="font-semibold">Exemple :</span> {erreur.exemple}
+                        </p>
+                        <p className="mt-1 text-content">
+                          <span className="font-semibold">Conseil :</span> {erreur.conseil}
+                        </p>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </div>
   );

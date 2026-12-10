@@ -56,7 +56,7 @@ export default function ExerciceCarte({ exercice, idParcours, langue }: { exerci
           {contenu.format === "texte" && <ExerciceTexte contenu={contenu} {...props} />}
           {contenu.format === "redaction" && <ExerciceRedaction contenu={contenu} {...props} />}
           {contenu.format === "prononciation" && <ExercicePrononciation contenu={contenu} {...props} />}
-          {contenu.format === "conversation" && <ExerciceConversation contenu={contenu} {...props} />}
+          {contenu.format === "conversation" && <ExerciceConversation contenu={contenu} idParcours={idParcours} {...props} />}
         </div>
 
         <div aria-live="polite">

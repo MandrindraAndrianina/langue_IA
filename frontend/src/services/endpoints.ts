@@ -44,11 +44,15 @@ export const ENDPOINTS = {
     lecon: (idParcours: number, numeroLecon: number) => `${API}/parcours/${idParcours}/lecons/${numeroLecon}`,
     reponse: (idParcours: number, idParcoursExercice: number) =>
       `${API}/parcours/${idParcours}/exercices/${idParcoursExercice}/reponse`,
+    /** Bilan de fin de session de l'apprenant (US158). */
+    bilan: (idParcours: number) => `${API}/parcours/${idParcours}/bilan`,
   },
   /** Professeur IA : relais backend authentifié de POST /chatbot/message du service IA (tâche B-10, à créer). */
   chatbotMessage: `${API}/chatbot/message`,
   formateurs: `${API}/formateurs`,
   formateur: (idUser: number) => `${API}/formateurs/${idUser}`,
+  /** Bilans de fin de session des langues enseignées par le formateur connecté (US158). */
+  formateursBilans: `${API}/formateurs/bilans`,
   /** Tableau de bord de l'administrateur */
   admin: {
     statistiques: `${API}/admin/statistiques`,

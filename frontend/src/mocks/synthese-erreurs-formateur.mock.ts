@@ -1,6 +1,6 @@
 /*
  * Synthèse simulée des erreurs récurrentes de la classe (US52-FE). Fictive : aucune donnée réelle d'apprenant.
- * Le bilan réel (US158-BE, BILAN-IA) n'est pas livré : la section réelle reste « Bientôt ».
+ * Les bilans réels des sessions (US158) sont affichés à part par SyntheseErreursView.
  */
 
 export interface ErreurRecurrente {

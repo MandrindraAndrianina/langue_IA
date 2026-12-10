@@ -2,6 +2,7 @@
 
 import { Bot, Send, UserRound, Volume2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useBilanSession } from "@/hooks/useBilan";
 import { useChatbot } from "@/hooks/useParcoursPersonnalise";
 import { useReconnaissanceVocale } from "@/hooks/useReconnaissanceVocale";
 import { PARCOURS_MOCK } from "@/lib/env";
@@ -18,12 +19,15 @@ import BoutonMicro from "./BoutonMicro";
 export default function ExerciceConversation({
   contenu,
   langue,
+  idParcours,
   enCours,
   verrouille,
   onSoumettre,
 }: {
   contenu: Extract<ContenuExercice, { format: "conversation" }>;
   langue: string;
+  /** Parcours d'où vient la session ; absent pour la démonstration de chat hors parcours. */
+  idParcours?: number;
   enCours: boolean;
   verrouille: boolean;
   onSoumettre: (reponse: ReponseExercice) => void;
@@ -31,6 +35,7 @@ export default function ExerciceConversation({
   const [messages, setMessages] = useState<MessageChatbot[]>([{ role: "assistant", contenu: contenu.messageInitial }]);
   const [brouillon, setBrouillon] = useState("");
   const chatbot = useChatbot();
+  const bilan = useBilanSession(idParcours ?? 0);
   const voix = useReconnaissanceVocale(langue);
   const finRef = useRef<HTMLDivElement>(null);
   const echanges = messages.filter((m) => m.role === "apprenant").length;
@@ -106,7 +111,11 @@ export default function ExerciceConversation({
       {!verrouille && (
         <button
           type="button"
-          onClick={() => onSoumettre({ format: "conversation", messages })}
+          onClick={() => {
+            // Fin de session : le bilan est demandé en parallèle de l'évaluation, sans la bloquer.
+            if (idParcours !== undefined) bilan.mutate(messages);
+            onSoumettre({ format: "conversation", messages });
+          }}
           disabled={echanges === 0 || enCours || chatbot.isPending}
           className="btn-primary mt-4 px-5 py-2.5 disabled:opacity-50"
         >
