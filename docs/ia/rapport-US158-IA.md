@@ -54,6 +54,7 @@ Au terme d'une session de conversation, produire un bilan exploitable par le for
 | `pytest` backend complet avec couverture | tous les tests passent ; couverture 96,5 % |
 | `pytest` service IA complet avec couverture | tous les tests passent ; couverture 97,0 % |
 | `npm run check` (frontend) | typecheck, lint et 379 tests Jest passent |
+| `npm run test:e2e` (frontend, `--workers=2`) | 346 tests passent, 16 ignorés (déjà `skip`), aucun échec |
 | Migration Alembic | appliquée par la base de test à chaque exécution (upgrade `head`) |
 
 Remarque locale : avec un `backend/.env` qui définit `IA_SERVICE_URL`, le test historique
