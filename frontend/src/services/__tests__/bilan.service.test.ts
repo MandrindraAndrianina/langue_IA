@@ -86,4 +86,20 @@ describe("mockBilanService", () => {
     expect(bilan.erreurs.length).toBeGreaterThan(0);
     expect(bilan.erreurs.length).toBeLessThanOrEqual(3);
   });
+
+  it("bilansFormateur : la session simulée apparaît en tête chez le formateur", async () => {
+    const bilan = await mockBilanService.creer(7, [{ role: "apprenant", contenu: "Bonjour" }]);
+
+    const bilans = await mockBilanService.bilansFormateur();
+
+    expect(bilans[0]).toMatchObject({
+      idBilan: bilan.idBilan,
+      idParcours: 7,
+      codeLangue: "fr",
+      niveau: "B1",
+      prenomApprenant: "Rova",
+      nomApprenant: "RAKOTO",
+    });
+    expect(bilans[0].erreurs).toEqual(bilan.erreurs);
+  });
 });

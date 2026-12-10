@@ -1,6 +1,7 @@
 /*
  * Bilans de démonstration (NEXT_PUBLIC_API_MOCK / NEXT_PUBLIC_PARCOURS_MOCK) : aucune donnée réelle d'apprenant.
- * Le bilan créé en fin de session simulée est gardé en mémoire le temps de la session du navigateur.
+ * Le bilan créé en fin de session simulée est gardé en mémoire le temps de la session du navigateur et ajouté à la
+ * liste du formateur simulé : la session qui vient de se terminer y apparaît sans rechargement de page.
  */
 import type { BilanFormateur, BilanSession, ErreurRecurrenteBilan } from "@/types/bilan";
 
@@ -50,10 +51,18 @@ export const BILANS_DEMO: BilanFormateur[] = [
 
 let dernierId = 100;
 
-/** Bilan créé par une session simulée : erreurs fixes, pour que l'écran reste déterministe. */
+/** Identité de l'apprenant de démonstration (mêmes comptes que le seed backend). */
+const APPRENANT_DEMO = { prenomApprenant: "Rova", nomApprenant: "RAKOTO" } as const;
+/** Plafond de la liste en mémoire, pour un onglet de démonstration resté longtemps ouvert. */
+const BILANS_DEMO_MAX = 10;
+
+/**
+ * Bilan créé par une session simulée : erreurs fixes, pour que l'écran reste déterministe.
+ * Il est ajouté en tête des bilans du formateur simulé (français, B1).
+ */
 export function bilanSessionDemo(idParcours: number): BilanSession {
   dernierId += 1;
-  return {
+  const bilan: BilanSession = {
     idBilan: dernierId,
     idParcours,
     codeLangue: "fr",
@@ -61,4 +70,7 @@ export function bilanSessionDemo(idParcours: number): BilanSession {
     dateCreation: new Date().toISOString(),
     erreurs: ERREURS_BILAN_DEMO.slice(0, 2),
   };
+  BILANS_DEMO.unshift({ ...bilan, ...APPRENANT_DEMO });
+  BILANS_DEMO.splice(BILANS_DEMO_MAX);
+  return bilan;
 }
