@@ -1,6 +1,7 @@
 """Tous les modèles, importés ici pour qu'Alembic et SQLAlchemy connaissent chaque table."""
 
 from app.models.ateliers import Atelier
+from app.models.bilan import BilanSession
 from app.models.diagnostic import Question, Reponse, TestDiagnostic
 from app.models.enums import (
     Role,
@@ -29,6 +30,7 @@ __all__ = [
     "Administrateur",
     "Apprenant",
     "Atelier",
+    "BilanSession",
     "Formateur",
     "Formule",
     "Langue",

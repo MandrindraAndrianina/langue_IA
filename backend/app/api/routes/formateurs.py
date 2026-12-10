@@ -1,4 +1,5 @@
-"""Administration des formateurs (rôle ADMINISTRATEUR) : liste, création, modification, (dés)activation.
+"""Formateurs : administration par l'ADMINISTRATEUR (liste, création, modification, (dés)activation) et lecture par
+le FORMATEUR connecté des bilans de fin de session de ses langues (US158).
 
 Pas de suppression : un formateur est lié à ses ateliers (ON DELETE RESTRICT), il est désactivé à la place.
 """
@@ -11,11 +12,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.api.deps import DbSession, Pagination, permission_requise
+from app.api.deps import DbSession, Pagination, UtilisateurConnecte, permission_requise
 from app.core.config import get_settings
 from app.core.security import creer_jeton_reinitialisation, hacher_mot_de_passe
 from app.models import Formateur, Langue, Role, StatutUtilisateur, Utilisateur
+from app.schemas.bilan import BilanFormateurOut
 from app.schemas.formateurs import FormateurCreate, FormateurOut, FormateurUpdate, PageFormateurs
+from app.services.bilan_session import lister_bilans_formateur
 from app.services.email import envoyer_invitation_formateur
 from app.services.recherche import contient
 
@@ -68,6 +71,19 @@ def lister_formateurs(
         page=pagination.page,
         page_size=pagination.page_size,
     )
+
+
+@router.get("/bilans", response_model=list[BilanFormateurOut])
+def lister_bilans(
+    db: DbSession,
+    utilisateur: UtilisateurConnecte,
+) -> list[BilanFormateurOut]:
+    """Bilans des apprenants pour les langues enseignées par le formateur connecté (US158)."""
+    if utilisateur.role != Role.FORMATEUR:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Seul un formateur peut consulter les bilans de ses langues.")
+    id_user = utilisateur.id_user
+    db.close()
+    return lister_bilans_formateur(id_user)
 
 
 @router.post("", response_model=FormateurOut, status_code=status.HTTP_201_CREATED)

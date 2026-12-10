@@ -184,3 +184,59 @@ class ReponseCorrectionIA(_ModeleIA):
     statut: Literal["succes"] = "succes"
     resultat: ResultatCorrectionIA
     meta: MetaExecutionIA
+
+
+# --- US158 : bilan de fin de session (``POST /bilan/session``) ---
+
+HISTORIQUE_BILAN_MAX = 20
+MESSAGE_HISTORIQUE_BILAN_MAX = 4000
+ERREURS_BILAN_MAX = 3
+
+
+class MessageHistoriqueIA(_ModeleIA):
+    """Tour de parole transmis au bilan ; le service IA n'a ni identité ni historique persistant."""
+
+    role: Literal["apprenant", "assistant"]
+    contenu: str = Field(min_length=1, max_length=MESSAGE_HISTORIQUE_BILAN_MAX)
+
+
+class EntreeBilanIA(_ModeleIA):
+    """Historique récent de la session, dans l'ordre chronologique."""
+
+    historique: list[MessageHistoriqueIA] = Field(min_length=1, max_length=HISTORIQUE_BILAN_MAX)
+
+
+class RequeteBilanIA(_ModeleIA):
+    """Enveloppe envoyée à ``POST /bilan/session``."""
+
+    request_id: UUID
+    version_agent: str | None = None
+    contexte: ContexteApprenantIA
+    entree: EntreeBilanIA
+
+
+class ErreurRecurrenteIA(_ModeleIA):
+    """Erreur récurrente relevée par l'agent, avec un extrait et un conseil."""
+
+    titre: str = Field(min_length=1, max_length=160)
+    domaine: str = Field(min_length=1, max_length=80)
+    exemple: str = Field(min_length=1, max_length=500)
+    conseil: str = Field(min_length=1, max_length=500)
+
+
+class ResultatBilanIA(_ModeleIA):
+    """Bilan validé par le service IA : trois erreurs au plus, éventuellement aucune."""
+
+    erreurs: list[ErreurRecurrenteIA] = Field(default_factory=list, max_length=ERREURS_BILAN_MAX)
+
+
+class ReponseBilanIA(_ModeleIA):
+    """Enveloppe de succès de l'agent de bilan de fin de session."""
+
+    request_id: UUID
+    agent: Literal["bilan"]
+    version_agent: str = Field(min_length=1, max_length=32)
+    version_prompt: str = Field(min_length=1, max_length=128)
+    statut: Literal["succes"] = "succes"
+    resultat: ResultatBilanIA
+    meta: MetaExecutionIA
