@@ -833,11 +833,24 @@ d'un autre rôle), **422** langue inconnue ou liste vide.
 Pas de `DELETE` : un formateur est lié à ses ateliers (`Atelier.id_formateur`, `ON DELETE RESTRICT`), il est donc
 désactivé plutôt que supprimé. Un compte `INACTIF` est refusé à la connexion (**403**), comme pour tout utilisateur.
 
+### `GET /formateurs/bilans` — rôle `FORMATEUR` (US158)
+
+Bilans de fin de session des apprenants, limités aux **langues enseignées par le formateur connecté** (aucune
+relation formateur ↔ apprenant n'existe en base). Jusqu'à 100 bilans, les plus récents d'abord. Un autre rôle reçoit
+**403**.
+
+**200** : `[ { "id_bilan": 12, "id_parcours": 3, "code_langue": "fr", "niveau": "B1",
+"date_creation": "2026-12-08T17:30:00Z", "prenom_apprenant": "Rova", "nom_apprenant": "RAKOTO",
+"erreurs": [ { "titre": "Accord du participe passé", "domaine": "Conjugaison", "exemple": "« j'ai acheter »",
+"conseil": "Relisez le participe passé des verbes en -er." } ] } ]`. `erreurs` contient trois éléments au plus,
+éventuellement aucun. `id_parcours` peut être `null` si le parcours a été supprimé depuis.
+
 ## Parcours personnalisé (US41 à US44) — rôle `APPRENANT` — contrat frontend, routes à créer côté backend
 
 Le frontend fonctionne aujourd'hui **sans backend** (`NEXT_PUBLIC_API_MOCK=true`, données de
 `frontend/src/mocks/parcours-personnalise.mock.ts`). Ce contrat décrit ce que le backend devra exposer pour le
-brancher ; aucune route n'existe encore. Conversion côté frontend : `frontend/src/services/parcours-personnalise.mapper.ts`.
+brancher ; seules la correction d'une rédaction (US157) et le bilan de fin de session (US158) existent côté backend.
+Conversion côté frontend : `frontend/src/services/parcours-personnalise.mapper.ts`.
 
 Écrans : « Mon parcours » (`/espace/apprenant/parcours`), un module (`/parcours/modules/{numero}`) et une leçon
 (`/parcours/lecons/{numero}`) ; la barre latérale liste les modules sous « Mon parcours ».
@@ -1002,3 +1015,38 @@ la précédente. **502/503/504** (IA indisponible ou trop lente) : le frontend g
 Mêmes champs que `ia-service` (`app/schemas/chatbot.py`) : `{ "message": "…", "historique": [{ "role": "assistant",
 "contenu": "…" }] }` (20 derniers tours au plus) → `{ "reponse": "…" }`. Le frontend ne garde la conversation que
 dans l'écran (aucun historique conservé, voir F-08) ; sans backend, le professeur IA est simulé et l'écran l'indique.
+
+### `POST /parcours/{id_parcours}/bilan` — fin de session (US158)
+
+Au terme d'une session de conversation, le frontend transmet l'historique récent au backend, qui demande au service
+IA (`POST /bilan/session`) de relever **au plus trois erreurs récurrentes**, revalide la réponse puis l'enregistre.
+
+Corps : `{ "historique": [{ "role": "assistant" | "apprenant", "contenu": "…" }] }` — 20 tours au plus (seuls les
+derniers sont transmis), chaque message de 1 à 4 000 caractères, liste non vide.
+
+**201** :
+
+```json
+{
+  "id_bilan": 12, "id_parcours": 3, "code_langue": "fr", "niveau": "B1",
+  "date_creation": "2026-12-08T17:30:00Z",
+  "erreurs": [
+    { "titre": "Accord du participe passé", "domaine": "Conjugaison", "exemple": "« j'ai acheter des pommes »",
+      "conseil": "Relisez le participe passé des verbes en -er." }
+  ]
+}
+```
+
+| Statut | Cas |
+|---|---|
+| 201 | bilan enregistré ; `erreurs` peut être vide si la session ne montre pas d'erreur nette |
+| 403 | rôle autre qu'apprenant |
+| 404 | parcours inconnu ou appartenant à un autre apprenant |
+| 422 | historique vide, rôle inconnu, message vide ou trop long |
+| 502 | réponse du service IA hors contrat |
+| 503 | service IA indisponible, ou langue/niveau non pris en charge ; rien n'est enregistré |
+| 504 | délai du service IA dépassé ; rien n'est enregistré |
+
+Le service IA reste sans état ; le frontend demande le bilan en parallèle de l'évaluation de la conversation, sans la
+bloquer (une panne du bilan n'empêche pas de terminer la session). Côté frontend, les champs sont convertis par
+`frontend/src/services/bilan.mapper.ts`.
