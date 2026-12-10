@@ -11,6 +11,7 @@ from app.llm.base import MessageLLM
 from app.prompts.bibliotheque_few_shot import BibliothequeFewShot
 from app.prompts.variables import (
     ExempleFewShot,
+    VariablesBilanSession,
     VariablesConversationChatbot,
     VariablesCorrectionReponseLibre,
     VariablesEvaluationDiagnostic,
@@ -19,6 +20,7 @@ from app.prompts.variables import (
 VERSION_EVALUATION_DIAGNOSTIC = "1.1.0"
 VERSION_CONVERSATION_CHATBOT = "1.0.0"
 VERSION_CORRECTION_REPONSE_LIBRE = "1.0.0"
+VERSION_BILAN_SESSION = "1.0.0"
 _VARIABLES_TEMPLATE = frozenset(
     {
         "code_langue",
@@ -32,6 +34,7 @@ _VARIABLES_TEMPLATE = frozenset(
 )
 _VARIABLES_TEMPLATE_CHATBOT = frozenset({"contexte_apprenant", "historique", "message"})
 _VARIABLES_TEMPLATE_CORRECTION = frozenset({"contexte_apprenant", "phase", "exercice", "descripteurs_rag"})
+_VARIABLES_TEMPLATE_BILAN = frozenset({"contexte_apprenant", "historique"})
 _NOMBRE_EXEMPLES_MAX = 3
 
 
@@ -78,6 +81,7 @@ class RegistrePrompts:
                 "reponse-libre",
                 VERSION_CORRECTION_REPONSE_LIBRE,
             ): self._charger_correction_reponse_libre(),
+            ("bilan", "session", VERSION_BILAN_SESSION): self._charger_bilan_session(),
         }
 
     def definition(self, agent: str, tache: str, version: str) -> tuple[str, str]:
@@ -105,6 +109,30 @@ class RegistrePrompts:
             messages=(
                 MessageLLM(role="system", contenu=definition.systeme),
                 MessageLLM(role="user", contenu=contenu_utilisateur),
+            ),
+            version_prompt=definition.version_prompt,
+            empreinte_prompt=definition.empreinte_prompt,
+            temperature=definition.temperature,
+            max_tokens=definition.max_tokens,
+        )
+
+    def rendre_bilan_session(
+        self,
+        variables: VariablesBilanSession,
+        *,
+        version: str = VERSION_BILAN_SESSION,
+    ) -> PromptRendu:
+        """Rendre le prompt du bilan de fin de session (US158) à partir de variables validées."""
+        definition = self._definitions.get(("bilan", "session", version))
+        if definition is None:
+            raise ErreurPromptIntrouvable("La version du prompt de bilan de session est introuvable.")
+
+        donnees = variables.model_dump(mode="json")
+        valeurs = {nom: _json_prompt(donnees[nom]) for nom in _VARIABLES_TEMPLATE_BILAN}
+        return PromptRendu(
+            messages=(
+                MessageLLM(role="system", contenu=definition.systeme),
+                MessageLLM(role="user", contenu=definition.template_utilisateur.substitute(valeurs)),
             ),
             version_prompt=definition.version_prompt,
             empreinte_prompt=definition.empreinte_prompt,
@@ -245,6 +273,25 @@ class RegistrePrompts:
             empreinte_prompt=f"sha256:{empreinte.hexdigest()}",
             temperature=0.5,
             max_tokens=600,
+        )
+
+    def _charger_bilan_session(self) -> _DefinitionPrompt:
+        nom = f"bilan@{VERSION_BILAN_SESSION}"
+        repertoire = self._repertoire / "bilan"
+        systeme = self._lire(repertoire / f"{nom}.systeme.md")
+        texte_utilisateur = self._lire(repertoire / f"{nom}.utilisateur.md")
+        template = _valider_template(texte_utilisateur, _VARIABLES_TEMPLATE_BILAN)
+
+        empreinte = hashlib.sha256(b"\0".join((systeme.encode("utf-8"), texte_utilisateur.encode("utf-8"))))
+        # Température basse : un bilan doit rester stable et ne relever que les erreurs réellement présentes.
+        return _DefinitionPrompt(
+            version_prompt=f"bilan/session@{VERSION_BILAN_SESSION}",
+            systeme=systeme.strip(),
+            template_utilisateur=template,
+            exemples=(),
+            empreinte_prompt=f"sha256:{empreinte.hexdigest()}",
+            temperature=0.2,
+            max_tokens=900,
         )
 
     def _charger_correction_reponse_libre(self) -> _DefinitionPrompt:

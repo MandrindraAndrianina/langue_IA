@@ -10,6 +10,8 @@ agents du Harness).
 - `POST /chatbot/message` : premier endpoint d'inférence, connecté au modèle via l'agent `chatbot` du Harness (US67).
 - `POST /correction/reponse-libre` : feedback de l'IA sur une réponse libre selon la leçon atteinte, phase passive
   ou active (agent `correction`, contrat v2, US157).
+- `POST /bilan/session` : synthèse des erreurs récurrentes d'une session de conversation, trois au plus (agent
+  `bilan`, US158) ; le backend valide et enregistre le bilan.
 - `app/schemas/` : contrat interne validé par Pydantic (US-151) — enveloppes du Harness, contexte apprenant, résultat
   du diagnostic et erreurs standardisées.
 - `app/core/` : configuration du client LLM (`SecretStr`, variables d'environnement), catalogue des codes d'erreur,
@@ -18,12 +20,13 @@ agents du Harness).
   (US-69).
 - `app/harness/` : définition d'agent, registre et pipeline commun d'exécution (US-69).
 - `app/prompts/` : registre partagé et prompts versionnés `diagnostic/evaluation@1.1.0` (US30) et
-  `chatbot/conversation@1.0.0` (US67), `correction/reponse-libre@1.0.0` (US157).
+  `chatbot/conversation@1.0.0` (US67), `correction/reponse-libre@1.0.0` (US157), `bilan/session@1.0.0` (US158).
 - `app/prompts/exemples/diagnostic/` : bibliothèque few-shot synthétique triée par scénario et langue (US71).
 - `app/rag/` : port `RecuperateurRAG`, récupérateur neutre `RecuperateurVide` (US29) et, derrière
   `RAG_CORPUS_ACTIF`, corpus CECRL local et `RecuperateurLocal` BM25 (PRE-08).
-- `app/agents/` : agents Diagnostic (`diagnostic@1.0.0`, US29) et chatbot (`chatbot@1.0.0`, US67), enregistrés
-  au démarrage. Seul `POST /chatbot/message` est exposé ; l'agent Diagnostic n'a pas encore de route HTTP.
+- `app/agents/` : agents Diagnostic (`diagnostic@1.0.0`, US29), chatbot (`chatbot@1.0.0`, US67), correction
+  (`correction@1.0.0`, US157) et bilan (`bilan@1.0.0`, US158), enregistrés au démarrage. Seul `POST /chatbot/message`
+  est exposé ; l'agent Diagnostic n'a pas encore de route HTTP.
 
 ## Client LLM et Harness (US-69)
 
@@ -351,10 +354,12 @@ app/
 ├── main.py              # application FastAPI, lifespan, agents enregistrés et handlers d'erreurs
 ├── agents/
 │   ├── chatbot.py       # agent chatbot : prompt de conversation + réponse JSON validée (US67)
-│   └── correction.py    # agent correction : feedback d'une réponse libre selon la phase (US157)
+│   ├── correction.py    # agent correction : feedback d'une réponse libre selon la phase (US157)
+│   └── bilan.py         # agent bilan : erreurs récurrentes d'une session (US158)
 ├── api/
 │   ├── chatbot.py       # POST /chatbot/message (US67)
-│   └── correction.py    # POST /correction/reponse-libre (US157)
+│   ├── correction.py    # POST /correction/reponse-libre (US157)
+│   └── bilan.py         # POST /bilan/session (US158)
 ├── core/
 │   ├── config.py        # configuration LLM (pydantic-settings) et politique de reprise
 │   ├── codes_erreur.py  # catalogue des codes publics (message, retryable, statut HTTP)
@@ -388,7 +393,7 @@ app/
 │       └── gemini.py            # SDK Google officiel, génération async et validation Pydantic
 ├── scripts/
 │   └── verifier_gemini.py       # vérification locale, sans route HTTP
-├── prompts/             # registre et ressources versionnées (diagnostic/, chatbot/)
+├── prompts/             # registre et ressources versionnées (diagnostic/, chatbot/, correction/, bilan/)
 └── schemas/             # modèles Pydantic du contrat interne
 tests/
 ├── exemples/            # charges utiles valides et invalides

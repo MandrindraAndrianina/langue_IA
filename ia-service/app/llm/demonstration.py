@@ -20,6 +20,7 @@ from collections.abc import Sequence
 from pydantic import BaseModel
 
 from app.llm.base import MessageLLM
+from app.schemas.bilan import ErreurRecurrente, ResultatBilan
 from app.schemas.correction import EXTRAIT_MAX, ErreurRelevee, ResultatCorrection
 from app.schemas.diagnostic import (
     PhaseAssimil,
@@ -34,6 +35,7 @@ from app.schemas.regles import niveaux_du_referentiel
 BALISE_OUVRANTE = "<donnees_diagnostic_non_fiables>"
 BALISE_FERMANTE = "</donnees_diagnostic_non_fiables>"
 BALISE_CORRECTION = "donnees_correction_non_fiables"
+BALISE_BILAN = "donnees_bilan_non_fiables"
 
 SCORE_NIVEAU_SUPERIEUR = 85.0
 SCORE_NIVEAU_INFERIEUR = 30.0
@@ -200,10 +202,43 @@ def resultat_correction_demonstration(messages: Sequence[MessageLLM]) -> Resulta
     )
 
 
+def resultat_bilan_demonstration(messages: Sequence[MessageLLM]) -> ResultatBilan | None:
+    """Bilan de démonstration d'une session, ou ``None`` s'il ne s'agit pas d'un bilan (US158).
+
+    La démonstration ne prétend pas analyser la langue : elle reprend un message de l'apprenant et le signale
+    comme « à revoir », pour que le parcours reste utilisable sans fournisseur LLM réel.
+    """
+    donnees = _donnees_diagnostic(messages, f"<{BALISE_BILAN}>", f"</{BALISE_BILAN}>")
+    if donnees is None:
+        return None
+
+    apprenant = [tour for tour in donnees.get("historique", []) if tour.get("role") == "apprenant"]
+    if not apprenant:
+        return ResultatBilan(erreurs=[])
+    extrait = " ".join(str(apprenant[-1].get("contenu", "")).split())[:300]
+    if not extrait:
+        return ResultatBilan(erreurs=[])
+    return ResultatBilan(
+        erreurs=[
+            ErreurRecurrente(
+                titre="Formulation à revoir (démonstration)",
+                domaine="Expression",
+                exemple=extrait,
+                conseil=(
+                    "Relisez ce message à voix haute et reformulez-le à l'aide du professeur. "
+                    "Bilan de démonstration : aucune analyse de langue n'a été effectuée."
+                ),
+            )
+        ]
+    )
+
+
 def repondre_demonstration(messages: Sequence[MessageLLM], schema: type[BaseModel]) -> BaseModel | None:
-    """Répondeur du faux client : le diagnostic et la correction des réponses libres ont une démonstration."""
+    """Répondeur du faux client : le diagnostic, la correction et le bilan ont une démonstration."""
     if schema is ResultatDiagnostic:
         return resultat_diagnostic_demonstration(messages)
     if schema is ResultatCorrection:
         return resultat_correction_demonstration(messages)
+    if schema is ResultatBilan:
+        return resultat_bilan_demonstration(messages)
     return None
