@@ -79,6 +79,12 @@ export const ENDPOINTS = {
     mesReservations: `${API}/reservations/mes`,
     duFormateur: `${API}/formateur/ateliers`,
   },
+  /**
+   * Synthèse des erreurs récurrentes d'un apprenant (US158-BE, backend/app/api/routes/synthese.py) :
+   * POST génère et sauvegarde les trois erreurs les plus fréquentes, GET relit la synthèse sauvegardée.
+   * Rôle FORMATEUR seul ; le service frontend qui les appellera relève d'une sous-tâche FE dédiée.
+   */
+  syntheseErreurs: (idApprenant: number) => `${API}/formateur/apprenants/${idApprenant}/synthese-erreurs`,
   /** Tableau de bord de l'administrateur */
   admin: {
     statistiques: `${API}/admin/statistiques`,

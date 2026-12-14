@@ -1468,6 +1468,39 @@ Rejouer l'appel ne change rien. **409** `ATELIER_PASSE` si l'atelier a déjà co
 **200** : apprenants dont la réservation est confirmée, triés par nom : `[{ "id_user": 7, "nom": "RAKOTO",
 "prenom": "Rova" }]`. Jamais d'e-mail ni d'autre donnée personnelle. **403** pour un autre formateur ou un apprenant.
 
+## Synthèse des erreurs récurrentes (US158-BE) — rôle `FORMATEUR`
+
+> Routes implémentées dans `backend/app/api/routes/synthese.py`. Le LLM résume les erreurs depuis
+> l'historique court du chat (agent mémoire, US159-IA) et le backend les persiste dans le profil de
+> mémoire long terme de l'apprenant. La synthèse ci-dessous en retient les **trois erreurs les plus
+> fréquentes**, les valide et les **sauvegarde** : le formateur la génère puis la relit avant la séance ;
+> il reste décisionnaire de l'usage qui en est fait. Le branchement de la page formateur (US52) sur ces
+> routes relève d'une sous-tâche frontend dédiée.
+
+### `POST /formateur/apprenants/{id_apprenant}/synthese-erreurs`
+
+Génère la synthèse depuis le profil de mémoire de l'apprenant et la sauvegarde (une synthèse courante par
+apprenant ; régénérer la remplace). **200** :
+
+```json
+{
+  "id_apprenant": 7,
+  "erreurs": [
+    { "type": "grammaire", "erreur": "we buy apples", "frequence": 9, "derniere_occurrence": "2026-11-18T10:00:00Z" }
+  ],
+  "date_generation": "2026-11-24T10:00:00Z"
+}
+```
+
+`erreurs` : trois entrées au plus, triées par fréquence décroissante (puis occurrence la plus récente) ;
+liste vide si le profil ne contient aucune erreur exploitable. **404** si l'identifiant ne désigne pas un
+apprenant. **403** pour tout rôle autre que `FORMATEUR`.
+
+### `GET /formateur/apprenants/{id_apprenant}/synthese-erreurs`
+
+**200** : la synthèse sauvegardée, sans régénération. **404** si l'apprenant est inconnu ou si aucune
+synthèse n'a encore été générée pour lui. **403** pour tout rôle autre que `FORMATEUR`.
+
 ## Contenus pédagogiques du formateur (USPxx) — rôle `FORMATEUR` — **proposition, non implémentée**
 
 > Le frontend utilise aujourd'hui des données simulées (`frontend/src/lib/contenus/mock-service.ts`) derrière

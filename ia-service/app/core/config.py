@@ -58,19 +58,27 @@ class ConfigLLM(BaseSettings):
         populate_by_name=True,
     )
 
-    environnement: Environnement = Field(default="dev", validation_alias="ENVIRONNEMENT")
+    # AliasChoices, nom de champ en premier : sinon la variable d'environnement écrase un paramètre explicite.
+    environnement: Environnement = Field(default="dev", validation_alias=AliasChoices("environnement", "ENVIRONNEMENT"))
     fournisseur: Fournisseur = "factice"
     factice_scenario: ScenarioFactice = "aucun"
     modele: str | None = Field(default=None, min_length=1, max_length=128)
     base_url: HttpUrl | None = None
     api_key: SecretStr | None = None
-    gemini_modele: str | None = Field(default=None, validation_alias="GEMINI_MODEL", min_length=1, max_length=128)
-    gemini_cle_api: SecretStr | None = Field(default=None, validation_alias="GEMINI_API_KEY")
+    gemini_modele: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("gemini_modele", "GEMINI_MODEL"),
+        min_length=1,
+        max_length=128,
+    )
+    gemini_cle_api: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("gemini_cle_api", "GEMINI_API_KEY")
+    )
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     max_tokens: int = Field(default=600, ge=1, le=8192)
     timeout_s: float = Field(
         default=12.0,
-        validation_alias=AliasChoices("LLM_TIMEOUT", "LLM_TIMEOUT_S"),
+        validation_alias=AliasChoices("timeout_s", "LLM_TIMEOUT", "LLM_TIMEOUT_S"),
         gt=0.0,
         le=120.0,
     )
@@ -164,7 +172,7 @@ class ConfigTTS(BaseSettings):
         populate_by_name=True,
     )
 
-    environnement: Environnement = Field(default="dev", validation_alias="ENVIRONNEMENT")
+    environnement: Environnement = Field(default="dev", validation_alias=AliasChoices("environnement", "ENVIRONNEMENT"))
     fournisseur: FournisseurTTS = "desactive"
     cle: SecretStr | None = None
     timeout_ms: int = Field(default=8_000, ge=100, le=60_000)

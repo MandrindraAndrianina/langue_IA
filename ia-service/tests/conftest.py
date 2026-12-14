@@ -31,9 +31,18 @@ VARIABLES_LLM = (
 )
 
 
+VARIABLES_RAG = (
+    "RAG_CORPUS_ACTIF",
+    "RAG_CORPUS_TYPE",
+    "RAG_CORPUS_OFFICIEL_AUTORISE",
+    "RAG_CORPUS_CHEMIN",
+    "RAG_CORPUS_VERIFIER_EMPREINTE",
+)
+
+
 @pytest.fixture
 def env_propre(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
-    """Supprime les variables LLM et Redis de la machine pour rendre les tests déterministes."""
-    for nom in VARIABLES_LLM:
+    """Supprime les variables LLM, Redis et RAG de la machine pour rendre les tests déterministes."""
+    for nom in (*VARIABLES_LLM, *VARIABLES_RAG):
         monkeypatch.delenv(nom, raising=False)
     return monkeypatch

@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # ``app/rag/config.py`` → ``ia-service/``
@@ -36,7 +36,11 @@ class ConfigRAG(BaseSettings):
     corpus_type: Literal["officiel", "pdf", "experimental"] = "officiel"
     corpus_officiel_autorise: bool = False
     corpus_chemin: Path | None = None
-    verifier_empreinte: bool = Field(default=True, validation_alias="RAG_CORPUS_VERIFIER_EMPREINTE")
+    # AliasChoices, nom de champ en premier : sinon la variable d'environnement écrase un paramètre explicite.
+    verifier_empreinte: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("verifier_empreinte", "RAG_CORPUS_VERIFIER_EMPREINTE"),
+    )
 
     @field_validator("corpus_chemin", mode="before")
     @classmethod

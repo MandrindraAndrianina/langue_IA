@@ -18,6 +18,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -149,5 +150,34 @@ class SessionMemoireChatbot(Base):
     phase_atteinte: Mapped[str] = mapped_column(String(20))
     resume: Mapped[str] = mapped_column(Text)
     date_cloture: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    apprenant: Mapped[Apprenant] = relationship()
+
+
+class SyntheseErreursApprenant(Base):
+    """Synthèse courante des erreurs récurrentes d'un apprenant, sauvegardée pour le formateur (US158-BE).
+
+    Une ligne par apprenant : chaque génération remplace la précédente. ``erreurs`` est la liste des trois
+    erreurs les plus fréquentes du profil de mémoire (type, extrait agrégé, fréquence, dernière occurrence),
+    validée par le backend avant sauvegarde ; le formateur reste décisionnaire de l'usage qui en est fait.
+    """
+
+    __tablename__ = "synthese_erreurs"
+    __table_args__ = (
+        CheckConstraint(
+            "jsonb_typeof(erreurs) = 'array' AND jsonb_array_length(erreurs) <= 3",
+            name="ck_synthese_erreurs_max_3",
+        ),
+        UniqueConstraint("id_apprenant", name="uq_synthese_erreurs_apprenant"),
+    )
+
+    id_synthese: Mapped[int] = mapped_column(primary_key=True)
+    id_apprenant: Mapped[int] = mapped_column(
+        ForeignKey("apprenant.id_user", ondelete="CASCADE"),
+    )
+    erreurs: Mapped[list] = mapped_column(JSONB)
+    date_generation: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
     apprenant: Mapped[Apprenant] = relationship()

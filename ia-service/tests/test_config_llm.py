@@ -103,6 +103,28 @@ def test_config_gemini_lit_les_variables_dediees(env_propre: pytest.MonkeyPatch)
     assert "cle-test-gemini" not in repr(c)
 
 
+def test_parametres_explicites_priment_sur_l_environnement(env_propre: pytest.MonkeyPatch) -> None:
+    """Les champs aliasés (ENVIRONNEMENT, GEMINI_*, LLM_TIMEOUT) respectent les paramètres explicites."""
+    env_propre.setenv("ENVIRONNEMENT", "dev")
+    env_propre.setenv("GEMINI_MODEL", "")
+    env_propre.setenv("GEMINI_API_KEY", "")
+    env_propre.setenv("LLM_TIMEOUT", "99")
+
+    c = ConfigLLM(
+        environnement="test",
+        fournisseur="gemini",
+        gemini_modele="modele-test",
+        gemini_cle_api="cle-test",
+        timeout_s=3.5,
+    )
+
+    assert c.environnement == "test"
+    assert c.gemini_modele == "modele-test"
+    assert c.gemini_cle_api is not None
+    assert c.gemini_cle_api.get_secret_value() == "cle-test"
+    assert c.timeout_s == 3.5
+
+
 def test_charger_config_gemini_sans_cle_ne_revele_aucune_valeur(env_propre: pytest.MonkeyPatch) -> None:
     env_propre.setenv("LLM_FOURNISSEUR", "gemini")
     env_propre.setenv("GEMINI_MODEL", "modele-configurable")
@@ -191,7 +213,7 @@ def test_charger_config_fournisseur_inconnu(env_propre: pytest.MonkeyPatch) -> N
     [
         ("LLM_TEMPERATURE", "3", "temperature"),
         ("LLM_MAX_TOKENS", "0", "max_tokens"),
-        ("LLM_TIMEOUT_S", "0", "LLM_TIMEOUT"),
+        ("LLM_TIMEOUT_S", "0", "timeout_s"),
         ("LLM_MAX_RETRIES", "4", "max_retries"),
         ("LLM_REPRISE_DELAI_S", "-1", "reprise_delai_s"),
         ("LLM_REPRISE_DELAI_MAX_S", "61", "reprise_delai_max_s"),
