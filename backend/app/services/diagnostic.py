@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Langue, Niveau, Question, Reponse, StatutDiagnostic, TestDiagnostic
 from app.models.parcours import PACK_DIAGNOSTIC_COMPLET
+from app.services.progression import actualiser_apres_action
 
 
 class CodeErreurDiagnostic(str, Enum):
@@ -189,6 +190,7 @@ def enregistrer_reponse(
         reponse_fournie=reponse_fournie,
     )
     db.add(reponse)
+    actualiser_apres_action(db, id_apprenant=id_apprenant)
     try:
         db.commit()
     except IntegrityError as erreur:

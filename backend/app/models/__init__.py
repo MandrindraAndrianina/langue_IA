@@ -23,6 +23,7 @@ from app.models.enums import (
 )
 from app.models.facturation import Abonnement, Formule, formule_langue
 from app.models.parcours import Exercice, Parcours, ParcoursExercice, ProgressionLecon
+from app.models.progression import Progression
 from app.models.pedagogie import Certification, Langue, Niveau, langue_niveau
 from app.models.roles import Permission, RoleRBAC, role_permission
 from app.models.utilisateurs import (
@@ -53,6 +54,7 @@ __all__ = [
     "Parcours",
     "ParcoursExercice",
     "Permission",
+    "Progression",
     "ProgressionLecon",
     "ProfilMemoireChatbot",
     "QuotaChatbot",

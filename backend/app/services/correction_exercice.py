@@ -34,6 +34,7 @@ from app.services.correction_automatique import FORMATS_AUTOMATIQUES, corriger_a
 from app.services.ia import ErreurServiceIA, corriger_reponse_libre
 from app.services.parcours import SEUIL_REUSSITE, niveau_estime, parcours_de_apprenant, referentiel_de_langue
 from app.services.phase_parcours import phase_parcours
+from app.services.progression import actualiser_apres_correction
 from app.services.progression_lecon import mettre_a_jour_progression
 
 logger = logging.getLogger(__name__)
@@ -118,6 +119,7 @@ def _corriger_automatiquement(
         ligne.feedback_ia = None
         ligne.date_reponse = datetime.now(UTC)
         mettre_a_jour_progression(db, parcours, ligne.numero_lecon)
+        actualiser_apres_correction(db, parcours)
         db.commit()
     return resultat
 
@@ -201,6 +203,7 @@ def corriger_exercice(
         ligne.feedback_ia = enveloppe.model_dump(mode="json")
         ligne.date_reponse = datetime.now(UTC)
         mettre_a_jour_progression(db, parcours, ligne.numero_lecon)
+        actualiser_apres_correction(db, parcours)
         db.commit()
 
     return CorrectionExerciceOut(

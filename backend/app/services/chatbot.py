@@ -59,6 +59,7 @@ from app.services.ia import (
 from app.services.lecture_parcours import parcours_en_cours
 from app.services.memoire_chatbot import identifiant_profil, persister_charge
 from app.services.parcours import niveau_estime, referentiel_de_langue
+from app.services.progression import enregistrer_heures_ia
 from app.services.quota_chatbot import QuotaDepasseChatbot, consommer_echange, terminer_session
 
 logger = logging.getLogger(__name__)
@@ -173,6 +174,7 @@ def envoyer_message(id_user: int, corps: ChatbotMessageIn) -> ChatbotMessageOut:
                 nombre_corrections=len(resultat.corrections),
             )
         )
+        enregistrer_heures_ia(db, id_user, duree_ms)
         db.commit()
 
     return ChatbotMessageOut(

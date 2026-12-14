@@ -14,6 +14,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
+from app.services.progression import actualiser_apres_action
 from app.models import (
     Exercice,
     Niveau,
@@ -280,6 +281,12 @@ def generer_parcours(db: Session, tentative: TestDiagnostic) -> Parcours | None:
 
     existant = db.scalar(select(Parcours).where(Parcours.id_test == tentative.id_test))
     if existant is not None:
+        actualiser_apres_action(
+            db,
+            id_apprenant=tentative.id_apprenant,
+            id_parcours=existant.id_parcours,
+            derniere_lecon=existant.lecon_atteinte,
+        )
         return existant
 
     niveau_final = tentative.niveau_final
@@ -302,6 +309,12 @@ def generer_parcours(db: Session, tentative: TestDiagnostic) -> Parcours | None:
     )
     liens = associer_exercices(db, parcours, exercices, lecon_atteinte)
 
+    actualiser_apres_action(
+        db,
+        id_apprenant=tentative.id_apprenant,
+        id_parcours=parcours.id_parcours,
+        derniere_lecon=parcours.lecon_atteinte,
+    )
     logger.info(
         "Parcours généré (tentative=%s, langue=%s, niveau_vise=%s, lecon=%s, exercices=%s, points_faibles=%s)",
         tentative.id_test,
