@@ -97,6 +97,12 @@ backend/
   du mot de passe actuel). Sans SMTP configuré, l'e-mail est écrit dans les journaux du conteneur
   (`docker compose logs backend`).
 - **Session révoquée** : un compte désactivé reçoit 401 sur les routes protégées, même avec un JWT encore valide.
+- **Anti brute force** : `POST /auth/login` est limité par adresse IP (`RATE_LIMIT_LOGIN_TENTATIVES`, 5 par
+  défaut, sur `RATE_LIMIT_LOGIN_FENETRE_SECONDES`, 60 s). Au-delà, la réponse est **429** avec un en-tête
+  `Retry-After`. Le seau à jetons est tenu en mémoire **par processus** : avec plusieurs workers ou instances, la
+  limite effective est multipliée ; un stockage partagé (Redis) serait nécessaire pour une limite globale. Derrière
+  un reverse proxy, l'API voit l'adresse du proxy : la limite doit alors être appliquée par le proxy ou celui-ci doit
+  transmettre l'adresse cliente de façon fiable.
 - **Statistiques par jour** calculées dans le fuseau `TIMEZONE` (Madagascar par défaut).
 - **Diagnostic** : les routes traduisent les erreurs métier en réponses HTTP ; la persistance des tentatives et des
   réponses est isolée dans `app/services/diagnostic.py`. Le score déterministe et le niveau de référence sont
@@ -116,4 +122,4 @@ backend/
 
 Ateliers et réservations (seule la table `atelier` existe, pour le tableau de bord), évaluation IA avancée et
 adaptation du test diagnostique, stockage des réponses audio, facturation et paiements, gestion des formateurs,
-cache Redis et limitation du nombre de requêtes (`RATE_LIMIT_PER_MINUTE`), révocation des jetons à la déconnexion.
+cache Redis, révocation des jetons à la déconnexion.

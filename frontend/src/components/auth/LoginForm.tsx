@@ -22,6 +22,7 @@ const INITIAL_VALUES: LoginFormValues = { email: "", motDePasse: "", seSouvenir:
 const LOGIN_ERRORS = {
   [HTTP_STATUS.UNAUTHORIZED]: "E-mail ou mot de passe incorrect.",
   [HTTP_STATUS.FORBIDDEN]: "Votre compte est inactif ou suspendu. Contactez l'accueil de La Digithèque pour le réactiver.",
+  [HTTP_STATUS.TOO_MANY_REQUESTS]: "Trop de tentatives de connexion. Réessayez dans une minute.",
 };
 
 /** Valeurs saisies (déjà validées) → identifiants envoyés à l'API. */

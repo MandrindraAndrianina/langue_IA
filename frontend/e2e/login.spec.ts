@@ -134,6 +134,19 @@ test.describe("Connexion", () => {
     expect(await storedSession(page, "localStorage")).toBeNull();
   });
 
+  test("signale un blocage temporaire après trop de tentatives (429)", async ({ page }) => {
+    // Le message de l'écran prime sur le detail générique renvoyé par le backend.
+    await mockLogin(page, 429, { detail: "Trop de tentatives de connexion. Réessayez plus tard." });
+
+    await fillCredentials(page);
+    await submit(page);
+
+    await expect(page.getByText("Trop de tentatives de connexion. Réessayez dans une minute.")).toBeVisible();
+    await expect(passwordField(page)).toHaveAttribute("aria-invalid", "false");
+    await expect(page).toHaveURL("/login");
+    expect(await storedSession(page, "localStorage")).toBeNull();
+  });
+
   for (const statut of ["INACTIF", "SUSPENDU"] as const) {
     test(`n'ouvre pas de session pour un compte ${statut.toLowerCase()} même si le serveur l'accepte`, async ({ page }) => {
       await mockLogin(page, 200, { access_token: ACCESS_TOKEN, token_type: "bearer", utilisateur: utilisateur(statut) });
